@@ -18,7 +18,8 @@ class Config:
     initial_inventory: float = 1.0
     initial_health: float = 100.0
     initial_price: float = 10.0
-    effort: float = 1.4
+    max_effort: float = 1.4
+    min_effort: float = 0.0
     buffer_days: int = 2
     daily_consumption: float = 1.0
     health_penalty: float = 10.0
@@ -54,7 +55,7 @@ class Transaction:
 @dataclass
 class DayRecord:
     day: int
-    production: dict  # {agent_id: (good, amount)}
+    production: dict  # {agent_id: (good, amount, effort)}
     transactions: list[Transaction]
     unmet_needs: dict  # {agent_id: {food: X, wood: X}}
     health: dict  # {agent_id: value}
@@ -81,10 +82,23 @@ class Agent:
         )
         return best_good
 
-    def produce(self, good: str) -> float:
-        amount = CONFIG.effort * self.skills.get(good, 0)
+    def get_effort(self) -> float:
+        target = CONFIG.daily_consumption + CONFIG.buffer_days
+        shortage = 0.0
+        for g in GOODS:
+            shortage += max(0, target - self.inventory[g])
+
+        if shortage <= 0:
+            return CONFIG.min_effort
+
+        effort = CONFIG.min_effort + (shortage / len(GOODS)) * (CONFIG.max_effort - CONFIG.min_effort)
+        return min(CONFIG.max_effort, effort)
+
+    def produce(self, good: str) -> tuple[float, float]:
+        effort = self.get_effort()
+        amount = effort * self.skills.get(good, 0)
         self.inventory[good] += amount
-        return amount
+        return amount, effort
 
     def create_offers(self) -> list[Offer]:
         offers = []
@@ -271,8 +285,8 @@ class World:
         production = {}
         for agent in self.agents.values():
             good = agent.decide_production(self.last_prices)
-            amount = agent.produce(good)
-            production[agent.id] = (good, amount)
+            amount, effort = agent.produce(good)
+            production[agent.id] = (good, amount, effort)
         return production
 
     def _run_market(self) -> list[Transaction]:
@@ -327,8 +341,8 @@ class VerboseDisplay:
 
         lines.append("\nProduction:")
         for agent_id in sorted(record.production.keys()):
-            good, amount = record.production[agent_id]
-            lines.append(f"  {agent_id}: {amount:.1f} {good}")
+            good, amount, effort = record.production[agent_id]
+            lines.append(f"  {agent_id}: {amount:.1f} {good} (effort {effort:.1f})")
 
         lines.append("\nTransactions:")
         if record.transactions:
@@ -429,11 +443,11 @@ class CompactDisplay:
         self.max_inventory = max_inventory
         self.prev_prices: dict[str, float] = {}
 
-    def _bar(self, value: float, max_val: float, width: int, char: str = "█") -> str:
+    def _bar(self, value: float, max_val: float, width: int, char: str = "#") -> str:
         filled = int((value / max_val) * width) if max_val > 0 else 0
         filled = min(filled, width)
         empty = width - filled
-        return char * filled + "░" * empty
+        return char * filled + "." * empty
 
     def _price_direction(self, good: str, current: float) -> str:
         prev = self.prev_prices.get(good)
@@ -472,7 +486,7 @@ class CompactDisplay:
         return " ".join(parts) if parts else ""
 
     def render_day(self, record: DayRecord, world: World) -> str:
-        lines = [f"\n{'═'*40} DAY {record.day} {'═'*40}"]
+        lines = [f"\n{'═'*22} DAY {record.day} {'═'*24}"]
 
         price_parts = []
         for g in GOODS:
@@ -480,19 +494,23 @@ class CompactDisplay:
             direction = self._price_direction(g, price)
             price_parts.append(f"{g.capitalize()} ${price:>5.2f}{direction}")
         lines.append("  " + "   ".join(price_parts))
-        lines.append("")
+        lines.append("  ------------- state -----------  ------ today ------")
+        lines.append("      $        food   wood   hp     work    trades")
 
         for aid in sorted(world.agents.keys()):
             a = world.agents[aid]
             money_bar = self._bar(a.money, self.max_money, 8, "$")
-            food_bar = self._bar(a.inventory["food"], self.max_inventory, 3, "f")
-            wood_bar = self._bar(a.inventory["wood"], self.max_inventory, 3, "w")
-            health_bar = self._bar(a.health, 100, 5, "♥")
+            food_bar = self._bar(a.inventory["food"], self.max_inventory, 4, "F")
+            wood_bar = self._bar(a.inventory["wood"], self.max_inventory, 4, "W")
+            health_bar = self._bar(a.health, 100, 3, "H")
+
+            _, _, effort = record.production[aid]
+            effort_bar = self._bar(effort, CONFIG.max_effort, 4, "E")
 
             activity = self._agent_activity(aid, record)
-            warning = "⚠" if aid in record.unmet_needs else " "
+            warning = "!" if aid in record.unmet_needs else " "
 
-            lines.append(f"  {aid} [{money_bar}] [{food_bar}] [{wood_bar}] [{health_bar}] {warning} {activity}")
+            lines.append(f"{aid} [{money_bar}]  [{food_bar}] [{wood_bar}] [{health_bar}]  [{effort_bar}] {warning} {activity}")
 
         for g in GOODS:
             self.prev_prices[g] = record.prices.get(g, 0)
@@ -500,7 +518,7 @@ class CompactDisplay:
         return "\n".join(lines)
 
     def render_status(self, world: World) -> str:
-        lines = [f"\n{'═'*40} STATUS {'═'*40}"]
+        lines = [f"\n{'═'*20} STATUS {'═'*20}"]
         lines.append(f"  Day {world.day}")
         lines.append("")
 
@@ -511,14 +529,14 @@ class CompactDisplay:
         lines.append("  " + "   ".join(price_parts))
         lines.append("")
 
-        lines.append(f"  {'':3} {'$':^10} {'food':^5} {'wood':^5} {'HP':^7}")
+        lines.append("        $        food   wood   hp")
         for aid in sorted(world.agents.keys()):
             a = world.agents[aid]
             money_bar = self._bar(a.money, self.max_money, 8, "$")
-            food_bar = self._bar(a.inventory["food"], self.max_inventory, 3, "f")
-            wood_bar = self._bar(a.inventory["wood"], self.max_inventory, 3, "w")
-            health_bar = self._bar(a.health, 100, 5, "♥")
-            lines.append(f"  {aid} [{money_bar}] [{food_bar}] [{wood_bar}] [{health_bar}]")
+            food_bar = self._bar(a.inventory["food"], self.max_inventory, 4, "F")
+            wood_bar = self._bar(a.inventory["wood"], self.max_inventory, 4, "W")
+            health_bar = self._bar(a.health, 100, 3, "H")
+            lines.append(f"  {aid} [{money_bar}]  [{food_bar}] [{wood_bar}] [{health_bar}]")
 
         return "\n".join(lines)
 
@@ -566,8 +584,6 @@ def repl(display: Display = None):
     print("VILLAGE ECONOMY SIMULATION v0")
     print("═"*50)
     print(display.render_help())
-    print("\nStarting simulation...")
-    print(display.render_status(world))
 
     while True:
         try:
