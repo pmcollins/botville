@@ -6,7 +6,7 @@ A simple economic simulation demonstrating emergent price discovery.
 
 import random
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Protocol
 
 
 GOODS = ["food", "wood"]
@@ -313,118 +313,261 @@ class World:
         return record
 
 
-def format_day(record: DayRecord) -> str:
-    lines = [f"\n{'='*50}", f"DAY {record.day}", "="*50]
+class Display(Protocol):
+    def render_day(self, record: DayRecord, world: World) -> str: ...
+    def render_status(self, world: World) -> str: ...
+    def render_agent(self, world: World, agent_id: str) -> str: ...
+    def render_history(self, world: World) -> str: ...
+    def render_help(self) -> str: ...
 
-    lines.append("\nProduction:")
-    for agent_id in sorted(record.production.keys()):
-        good, amount = record.production[agent_id]
-        lines.append(f"  {agent_id}: {amount:.1f} {good}")
 
-    lines.append("\nTransactions:")
-    if record.transactions:
+class VerboseDisplay:
+    def render_day(self, record: DayRecord, world: World) -> str:
+        lines = [f"\n{'='*50}", f"DAY {record.day}", "="*50]
+
+        lines.append("\nProduction:")
+        for agent_id in sorted(record.production.keys()):
+            good, amount = record.production[agent_id]
+            lines.append(f"  {agent_id}: {amount:.1f} {good}")
+
+        lines.append("\nTransactions:")
+        if record.transactions:
+            for t in record.transactions:
+                lines.append(f"  {t.seller_id} sells {t.quantity:.1f} {t.good} to {t.buyer_id} @ {t.price:.2f} = {t.total:.2f}")
+        else:
+            lines.append("  (none)")
+
+        if record.unmet_needs:
+            lines.append("\nUnmet Needs:")
+            for agent_id, unmet in record.unmet_needs.items():
+                needs = ", ".join(f"{g}: {v:.1f}" for g, v in unmet.items() if v > 0)
+                lines.append(f"  {agent_id}: {needs}")
+
+        lines.append("\nHealth:")
+        health_str = "  " + " | ".join(f"{aid}:{h:.0f}" for aid, h in sorted(record.health.items()))
+        lines.append(health_str)
+
+        lines.append("\nWealth:")
+        wealth_str = "  " + " | ".join(f"{aid}:{w:.1f}" for aid, w in sorted(record.wealth.items()))
+        lines.append(wealth_str)
+        total = sum(record.wealth.values())
+        lines.append(f"  Total: {total:.1f}")
+
+        lines.append("\nMarket Prices:")
+        lines.append(f"  Food: {record.prices.get('food', 'N/A'):.2f} | Wood: {record.prices.get('wood', 'N/A'):.2f}")
+
+        return "\n".join(lines)
+
+    def render_status(self, world: World) -> str:
+        lines = [f"\n{'='*50}", f"STATUS (Day {world.day})", "="*50]
+
+        lines.append("\nAgents:")
+        lines.append(f"  {'ID':<4} {'Money':>8} {'Food':>6} {'Wood':>6} {'Health':>7} {'Ask F':>7} {'Ask W':>7}")
+        lines.append("  " + "-"*48)
+
+        for aid in sorted(world.agents.keys()):
+            a = world.agents[aid]
+            lines.append(f"  {a.id:<4} {a.money:>8.1f} {a.inventory['food']:>6.1f} {a.inventory['wood']:>6.1f} {a.health:>7.0f} {a.ask_prices['food']:>7.2f} {a.ask_prices['wood']:>7.2f}")
+
+        lines.append(f"\nLast Transaction Prices: Food={world.last_prices['food']:.2f} Wood={world.last_prices['wood']:.2f}")
+
+        return "\n".join(lines)
+
+    def render_agent(self, world: World, agent_id: str) -> str:
+        if agent_id not in world.agents:
+            return f"Unknown agent: {agent_id}"
+
+        a = world.agents[agent_id]
+        skills_str = ", ".join(f"{g}={a.skills[g]}" for g in GOODS)
+        inv_str = ", ".join(f"{g}={a.inventory[g]:.2f}" for g in GOODS)
+        price_str = ", ".join(f"{g}={a.ask_prices[g]:.2f}" for g in GOODS)
+        lines = [
+            f"\n{'='*30}",
+            f"AGENT {a.id}",
+            "="*30,
+            f"Skills: {skills_str}",
+            f"Money: {a.money:.2f}",
+            f"Inventory: {inv_str}",
+            f"Health: {a.health:.0f}",
+            f"Ask Prices: {price_str}",
+        ]
+        return "\n".join(lines)
+
+    def render_history(self, world: World) -> str:
+        if not world.history:
+            return "No history yet."
+
+        lines = [f"\n{'='*50}", "HISTORY", "="*50]
+
+        lines.append("\nPrice Trend:")
+        lines.append(f"  {'Day':>4} {'Food':>8} {'Wood':>8}")
+        for r in world.history[-10:]:
+            lines.append(f"  {r.day:>4} {r.prices.get('food', 0):>8.2f} {r.prices.get('wood', 0):>8.2f}")
+
+        lines.append("\nWealth Trend (total):")
+        for r in world.history[-10:]:
+            total = sum(r.wealth.values())
+            lines.append(f"  Day {r.day}: {total:.1f}")
+
+        return "\n".join(lines)
+
+    def render_help(self) -> str:
+        return """
+Commands:
+  [return]      - advance 1 day
+  s [N]         - advance N days (default 1)
+  status        - show current state
+  agent X       - show agent X details
+  history       - show price/wealth trends
+  c             - switch to compact display
+  q             - exit"""
+
+
+class CompactDisplay:
+    def __init__(self, max_money: float = 100.0, max_inventory: float = 10.0):
+        self.max_money = max_money
+        self.max_inventory = max_inventory
+        self.prev_prices: dict[str, float] = {}
+
+    def _bar(self, value: float, max_val: float, width: int, char: str = "█") -> str:
+        filled = int((value / max_val) * width) if max_val > 0 else 0
+        filled = min(filled, width)
+        empty = width - filled
+        return char * filled + "░" * empty
+
+    def _price_direction(self, good: str, current: float) -> str:
+        prev = self.prev_prices.get(good)
+        if prev is None:
+            return " "
+        if current > prev * 1.01:
+            return "▲"
+        if current < prev * 0.99:
+            return "▼"
+        return "─"
+
+    def _agent_activity(self, agent_id: str, record: DayRecord) -> str:
+        parts = []
+
+        bought = {g: 0.0 for g in GOODS}
+        sold = {g: 0.0 for g in GOODS}
         for t in record.transactions:
-            lines.append(f"  {t.seller_id} sells {t.quantity:.1f} {t.good} to {t.buyer_id} @ {t.price:.2f} = {t.total:.2f}")
-    else:
-        lines.append("  (none)")
+            if t.buyer_id == agent_id:
+                bought[t.good] += t.quantity
+            if t.seller_id == agent_id:
+                sold[t.good] += t.quantity
 
-    if record.unmet_needs:
-        lines.append("\nUnmet Needs:")
-        for agent_id, unmet in record.unmet_needs.items():
-            needs = ", ".join(f"{g}: {v:.1f}" for g, v in unmet.items() if v > 0)
-            lines.append(f"  {agent_id}: {needs}")
+        for g in GOODS:
+            abbrev = g[0]
+            if sold[g] > 0:
+                parts.append(f"-{sold[g]:.0f}{abbrev}")
+            if bought[g] > 0:
+                parts.append(f"+{bought[g]:.0f}{abbrev}")
 
-    lines.append("\nHealth:")
-    health_str = "  " + " | ".join(f"{aid}:{h:.0f}" for aid, h in sorted(record.health.items()))
-    lines.append(health_str)
+        if agent_id in record.unmet_needs:
+            unmet = record.unmet_needs[agent_id]
+            for g in GOODS:
+                if unmet.get(g, 0) > 0:
+                    parts.append(f"!{g[0]}")
 
-    lines.append("\nWealth:")
-    wealth_str = "  " + " | ".join(f"{aid}:{w:.1f}" for aid, w in sorted(record.wealth.items()))
-    lines.append(wealth_str)
-    total = sum(record.wealth.values())
-    lines.append(f"  Total: {total:.1f}")
+        return " ".join(parts) if parts else ""
 
-    lines.append("\nMarket Prices:")
-    lines.append(f"  Food: {record.prices.get('food', 'N/A'):.2f} | Wood: {record.prices.get('wood', 'N/A'):.2f}")
+    def render_day(self, record: DayRecord, world: World) -> str:
+        lines = [f"\n{'═'*40} DAY {record.day} {'═'*40}"]
 
-    return "\n".join(lines)
+        price_parts = []
+        for g in GOODS:
+            price = record.prices.get(g, 0)
+            direction = self._price_direction(g, price)
+            price_parts.append(f"{g.capitalize()} ${price:>5.2f}{direction}")
+        lines.append("  " + "   ".join(price_parts))
+        lines.append("")
+
+        for aid in sorted(world.agents.keys()):
+            a = world.agents[aid]
+            money_bar = self._bar(a.money, self.max_money, 8, "$")
+            food_bar = self._bar(a.inventory["food"], self.max_inventory, 3, "f")
+            wood_bar = self._bar(a.inventory["wood"], self.max_inventory, 3, "w")
+            health_bar = self._bar(a.health, 100, 5, "♥")
+
+            activity = self._agent_activity(aid, record)
+            warning = " ⚠" if aid in record.unmet_needs else ""
+
+            lines.append(f"  {aid} [{money_bar}] [{food_bar}] [{wood_bar}] [{health_bar}]{warning}  {activity}")
+
+        for g in GOODS:
+            self.prev_prices[g] = record.prices.get(g, 0)
+
+        return "\n".join(lines)
+
+    def render_status(self, world: World) -> str:
+        lines = [f"\n{'═'*40} STATUS {'═'*40}"]
+        lines.append(f"  Day {world.day}")
+        lines.append("")
+
+        price_parts = []
+        for g in GOODS:
+            price = world.last_prices.get(g, 0)
+            price_parts.append(f"{g.capitalize()} ${price:.2f}")
+        lines.append("  " + "   ".join(price_parts))
+        lines.append("")
+
+        lines.append(f"  {'':3} {'$':^10} {'food':^5} {'wood':^5} {'HP':^7}")
+        for aid in sorted(world.agents.keys()):
+            a = world.agents[aid]
+            money_bar = self._bar(a.money, self.max_money, 8, "$")
+            food_bar = self._bar(a.inventory["food"], self.max_inventory, 3, "f")
+            wood_bar = self._bar(a.inventory["wood"], self.max_inventory, 3, "w")
+            health_bar = self._bar(a.health, 100, 5, "♥")
+            lines.append(f"  {aid} [{money_bar}] [{food_bar}] [{wood_bar}] [{health_bar}]")
+
+        return "\n".join(lines)
+
+    def render_agent(self, world: World, agent_id: str) -> str:
+        if agent_id not in world.agents:
+            return f"Unknown agent: {agent_id}"
+
+        a = world.agents[agent_id]
+        lines = [f"\n{'═'*20} AGENT {a.id} {'═'*20}"]
+        lines.append(f"  Skills: " + ", ".join(f"{g}={a.skills[g]}" for g in GOODS))
+        lines.append(f"  Money:  ${a.money:.2f}")
+        lines.append(f"  Food:   {a.inventory['food']:.2f}")
+        lines.append(f"  Wood:   {a.inventory['wood']:.2f}")
+        lines.append(f"  Health: {a.health:.0f}")
+        return "\n".join(lines)
+
+    def render_history(self, world: World) -> str:
+        if not world.history:
+            return "No history yet."
+
+        lines = [f"\n{'═'*40} HISTORY {'═'*40}"]
+        lines.append(f"  {'Day':>4}  {'Food':>8}  {'Wood':>8}")
+        for r in world.history[-10:]:
+            lines.append(f"  {r.day:>4}  ${r.prices.get('food', 0):>7.2f}  ${r.prices.get('wood', 0):>7.2f}")
+        return "\n".join(lines)
+
+    def render_help(self) -> str:
+        return """
+Commands:
+  [return]      - advance 1 day
+  s [N]         - advance N days (default 1)
+  status        - show current state
+  agent X       - show agent X details
+  history       - show price/wealth trends
+  v             - switch to verbose display
+  q             - exit"""
 
 
-def format_status(world: World) -> str:
-    lines = [f"\n{'='*50}", f"STATUS (Day {world.day})", "="*50]
-
-    lines.append("\nAgents:")
-    lines.append(f"  {'ID':<4} {'Money':>8} {'Food':>6} {'Wood':>6} {'Health':>7} {'Ask F':>7} {'Ask W':>7}")
-    lines.append("  " + "-"*48)
-
-    for aid in sorted(world.agents.keys()):
-        a = world.agents[aid]
-        lines.append(f"  {a.id:<4} {a.money:>8.1f} {a.inventory['food']:>6.1f} {a.inventory['wood']:>6.1f} {a.health:>7.0f} {a.ask_prices['food']:>7.2f} {a.ask_prices['wood']:>7.2f}")
-
-    lines.append(f"\nLast Transaction Prices: Food={world.last_prices['food']:.2f} Wood={world.last_prices['wood']:.2f}")
-
-    return "\n".join(lines)
-
-
-def format_agent(world: World, agent_id: str) -> str:
-    if agent_id not in world.agents:
-        return f"Unknown agent: {agent_id}"
-
-    a = world.agents[agent_id]
-    skills_str = ", ".join(f"{g}={a.skills[g]}" for g in GOODS)
-    inv_str = ", ".join(f"{g}={a.inventory[g]:.2f}" for g in GOODS)
-    price_str = ", ".join(f"{g}={a.ask_prices[g]:.2f}" for g in GOODS)
-    lines = [
-        f"\n{'='*30}",
-        f"AGENT {a.id}",
-        "="*30,
-        f"Skills: {skills_str}",
-        f"Money: {a.money:.2f}",
-        f"Inventory: {inv_str}",
-        f"Health: {a.health:.0f}",
-        f"Ask Prices: {price_str}",
-    ]
-    return "\n".join(lines)
-
-
-def format_history(world: World) -> str:
-    if not world.history:
-        return "No history yet."
-
-    lines = [f"\n{'='*50}", "HISTORY", "="*50]
-
-    lines.append("\nPrice Trend:")
-    lines.append(f"  {'Day':>4} {'Food':>8} {'Wood':>8}")
-    for r in world.history[-10:]:
-        lines.append(f"  {r.day:>4} {r.prices.get('food', 0):>8.2f} {r.prices.get('wood', 0):>8.2f}")
-
-    lines.append("\nWealth Trend (total):")
-    for r in world.history[-10:]:
-        total = sum(r.wealth.values())
-        lines.append(f"  Day {r.day}: {total:.1f}")
-
-    return "\n".join(lines)
-
-
-def print_help():
-    print("\nCommands:")
-    print("  [return]      - advance 1 day")
-    print("  s [N]         - advance N days (default 1)")
-    print("  status        - show current state")
-    print("  agent X       - show agent X details")
-    print("  history       - show price/wealth trends")
-    print("  q             - exit")
-
-
-def repl():
+def repl(display: Display = None):
     world = World()
+    display = display or CompactDisplay()
+    displays = {"compact": CompactDisplay(), "verbose": VerboseDisplay()}
 
-    print("\n" + "="*50)
+    print("\n" + "═"*50)
     print("VILLAGE ECONOMY SIMULATION v0")
-    print("="*50)
-    print_help()
+    print("═"*50)
+    print(display.render_help())
     print("\nStarting simulation...")
-    print(format_status(world))
+    print(display.render_status(world))
 
     while True:
         try:
@@ -440,7 +583,7 @@ def repl():
         action = parts[0]
 
         if action == "?":
-            print_help()
+            print(display.render_help())
             continue
 
         if action in ("quit", "q"):
@@ -458,19 +601,27 @@ def repl():
 
             for _ in range(n):
                 record = world.step()
-                print(format_day(record))
+                print(display.render_day(record, world))
 
         elif action == "status":
-            print(format_status(world))
+            print(display.render_status(world))
 
         elif action == "agent":
             if len(parts) < 2:
                 print("Usage: agent X")
                 continue
-            print(format_agent(world, parts[1].upper()))
+            print(display.render_agent(world, parts[1].upper()))
 
         elif action == "history":
-            print(format_history(world))
+            print(display.render_history(world))
+
+        elif action == "v":
+            display = displays["verbose"]
+            print("Switched to verbose display")
+
+        elif action == "c":
+            display = displays["compact"]
+            print("Switched to compact display")
 
         else:
             print(f"Unknown command: {cmd}")
