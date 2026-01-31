@@ -250,10 +250,10 @@ class World:
     def _create_agents(self) -> dict[str, Agent]:
         specs = [
             ("A", {"food": 1.5, "wood": 0.4}),
-            ("B", {"food": 1.2, "wood": 0.5}),
-            ("C", {"food": 0.8, "wood": 0.8}),
-            ("D", {"food": 0.8, "wood": 0.8}),
-            ("E", {"food": 0.5, "wood": 1.2}),
+            ("B", {"food": 1.5, "wood": 0.5}),
+            ("C", {"food": 1.5, "wood": 1.5}),
+            ("D", {"food": 1.5, "wood": 1.5}),
+            ("E", {"food": 0.5, "wood": 1.5}),
             ("F", {"food": 0.4, "wood": 1.5}),
         ]
         return {id: Agent(id, skills) for id, skills in specs}
