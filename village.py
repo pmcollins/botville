@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+"""
+Village Economy Simulation v0
+A simple economic simulation demonstrating emergent price discovery.
+"""
+
+import random
+from dataclasses import dataclass
+from typing import Optional
+
+
+GOODS = ["food", "wood"]
+
+
+@dataclass
+class Config:
+    initial_money: float = 20.0
+    initial_inventory: float = 1.0
+    initial_health: float = 100.0
+    initial_price: float = 10.0
+    effort: float = 1.4
+    buffer_days: int = 2
+    daily_consumption: float = 1.0
+    health_penalty: float = 10.0
+    health_recovery: float = 5.0
+    price_multiplier_sold_all: float = 1.10
+    price_multiplier_sold_none: float = 0.80
+    price_multiplier_sold_most: float = 1.05
+    price_multiplier_sold_few: float = 0.95
+    min_price: float = 0.01
+
+
+CONFIG = Config()
+
+
+@dataclass
+class Offer:
+    seller_id: str
+    good: str
+    quantity: float
+    price: float
+
+
+@dataclass
+class Transaction:
+    buyer_id: str
+    seller_id: str
+    good: str
+    quantity: float
+    price: float
+    total: float
+
+
+@dataclass
+class DayRecord:
+    day: int
+    production: dict  # {agent_id: (good, amount)}
+    transactions: list[Transaction]
+    unmet_needs: dict  # {agent_id: {food: X, wood: X}}
+    health: dict  # {agent_id: value}
+    wealth: dict  # {agent_id: value}
+    prices: dict  # {good: avg_price}
+
+
+class Agent:
+    def __init__(self, agent_id: str, skills: dict[str, float]):
+        self.id = agent_id
+        self.skills = skills
+
+        # State
+        self.money = CONFIG.initial_money
+        self.inventory = {g: CONFIG.initial_inventory for g in GOODS}
+        self.health = CONFIG.initial_health
+        self.ask_prices = {g: CONFIG.initial_price for g in GOODS}
+
+        # Track what was listed vs sold for price adjustment
+        self.listed = {g: 0.0 for g in GOODS}
+        self.sold = {g: 0.0 for g in GOODS}
+
+    def decide_production(self, prices: dict[str, float]) -> str:
+        """Choose good with highest price * skill."""
+        best_good = max(
+            GOODS,
+            key=lambda g: prices.get(g, CONFIG.initial_price) * self.skills.get(g, 0)
+        )
+        return best_good
+
+    def produce(self, good: str) -> float:
+        """Produce chosen good, return amount produced."""
+        amount = CONFIG.effort * self.skills.get(good, 0)
+        self.inventory[good] += amount
+        return amount
+
+    def create_offers(self) -> list[Offer]:
+        """Create sell offers for surplus inventory."""
+        offers = []
+        reserve = CONFIG.daily_consumption + CONFIG.buffer_days
+
+        for good in GOODS:
+            sellable = self.inventory[good] - reserve
+            if sellable > 0:
+                offers.append(Offer(
+                    seller_id=self.id,
+                    good=good,
+                    quantity=sellable,
+                    price=self.ask_prices[good]
+                ))
+                self.listed[good] = sellable
+            else:
+                self.listed[good] = 0.0
+            self.sold[good] = 0.0
+
+        return offers
+
+    def calculate_need(self, good: str) -> float:
+        """How much of this good do I need to buy?"""
+        target = CONFIG.daily_consumption + CONFIG.buffer_days
+        need = target - self.inventory[good]
+        return max(0, need)
+
+    def buy_priority(self) -> list[str]:
+        """Return goods in order of buying priority (lowest inventory first)."""
+        return sorted(GOODS, key=lambda g: self.inventory[g])
+
+    def consume(self) -> dict[str, float]:
+        """Consume daily needs, return unmet amounts."""
+        unmet = {}
+        for good in GOODS:
+            if self.inventory[good] >= CONFIG.daily_consumption:
+                self.inventory[good] -= CONFIG.daily_consumption
+                unmet[good] = 0.0
+            else:
+                unmet[good] = CONFIG.daily_consumption - self.inventory[good]
+                self.inventory[good] = 0.0
+                self.health -= CONFIG.health_penalty
+
+        # Recovery if all needs met
+        if all(unmet[g] == 0 for g in GOODS):
+            self.health = min(CONFIG.initial_health, self.health + CONFIG.health_recovery)
+
+        self.health = max(0.0, self.health)
+        return unmet
+
+    def adjust_prices(self):
+        """Adjust ask prices based on what sold."""
+        for good in GOODS:
+            if self.listed[good] > 0:
+                sold_ratio = self.sold[good] / self.listed[good]
+
+                if sold_ratio == 1.0:
+                    self.ask_prices[good] *= CONFIG.price_multiplier_sold_all
+                elif sold_ratio == 0:
+                    self.ask_prices[good] *= CONFIG.price_multiplier_sold_none
+                elif sold_ratio >= 0.5:
+                    self.ask_prices[good] *= CONFIG.price_multiplier_sold_most
+                else:
+                    self.ask_prices[good] *= CONFIG.price_multiplier_sold_few
+
+                self.ask_prices[good] = max(CONFIG.min_price, self.ask_prices[good])
+
+
+class Market:
+    def __init__(self):
+        self.offers: list[Offer] = []
+        self.transactions: list[Transaction] = []
+
+    def clear(self, agents: dict[str, Agent]) -> list[Transaction]:
+        """Execute market clearing. Returns list of transactions."""
+        self.transactions = []
+
+        # Randomize buyer order
+        buyer_ids = list(agents.keys())
+        random.shuffle(buyer_ids)
+
+        for buyer_id in buyer_ids:
+            buyer = agents[buyer_id]
+
+            # Buy in priority order
+            for good in buyer.buy_priority():
+                need = buyer.calculate_need(good)
+                if need <= 0:
+                    continue
+
+                # Get offers for this good, sorted by price
+                available = [o for o in self.offers if o.good == good and o.quantity > 0]
+                available.sort(key=lambda o: o.price)
+
+                for offer in available:
+                    if need <= 0 or buyer.money <= 0:
+                        break
+
+                    # Don't buy from yourself
+                    if offer.seller_id == buyer_id:
+                        continue
+
+                    # How much can we buy?
+                    affordable = buyer.money / offer.price
+                    buy_qty = min(need, offer.quantity, affordable)
+
+                    if buy_qty > 0:
+                        total = buy_qty * offer.price
+
+                        # Execute transaction
+                        buyer.money = max(0, buyer.money - total)
+                        buyer.inventory[good] += buy_qty
+
+                        seller = agents[offer.seller_id]
+                        seller.money += total
+                        seller.sold[good] += buy_qty
+
+                        offer.quantity -= buy_qty
+                        need -= buy_qty
+
+                        self.transactions.append(Transaction(
+                            buyer_id=buyer_id,
+                            seller_id=offer.seller_id,
+                            good=good,
+                            quantity=buy_qty,
+                            price=offer.price,
+                            total=total
+                        ))
+
+        return self.transactions
+
+    def get_avg_prices(self) -> dict[str, Optional[float]]:
+        """Get average transaction prices per good."""
+        prices = {}
+        for good in GOODS:
+            txns = [t for t in self.transactions if t.good == good]
+            if txns:
+                total_value = sum(t.total for t in txns)
+                total_qty = sum(t.quantity for t in txns)
+                prices[good] = total_value / total_qty if total_qty > 0 else None
+            else:
+                prices[good] = None
+        return prices
+
+
+class World:
+    def __init__(self):
+        self.day = 0
+        self.agents = self._create_agents()
+        self.market = Market()
+        self.history: list[DayRecord] = []
+        self.last_prices = {g: CONFIG.initial_price for g in GOODS}
+
+    def _create_agents(self) -> dict[str, Agent]:
+        specs = [
+            ("A", {"food": 1.5, "wood": 0.4}),
+            ("B", {"food": 1.2, "wood": 0.5}),
+            ("C", {"food": 0.8, "wood": 0.8}),
+            ("D", {"food": 0.8, "wood": 0.8}),
+            ("E", {"food": 0.5, "wood": 1.2}),
+            ("F", {"food": 0.4, "wood": 1.5}),
+        ]
+        return {id: Agent(id, skills) for id, skills in specs}
+
+    def step(self) -> DayRecord:
+        """Advance simulation by one day."""
+        self.day += 1
+
+        # 1. Production
+        production = {}
+        for agent in self.agents.values():
+            good = agent.decide_production(self.last_prices)
+            amount = agent.produce(good)
+            production[agent.id] = (good, amount)
+
+        # 2. Post offers
+        self.market.offers = []
+        for agent in self.agents.values():
+            self.market.offers.extend(agent.create_offers())
+
+        # 3. Market clears
+        transactions = self.market.clear(self.agents)
+
+        # 4 & 5. Consume + health
+        unmet_needs = {}
+        for agent in self.agents.values():
+            unmet = agent.consume()
+            if any(unmet[g] > 0 for g in GOODS):
+                unmet_needs[agent.id] = unmet
+
+        # 6. Adjust prices
+        for agent in self.agents.values():
+            agent.adjust_prices()
+
+        # Update last prices from transactions
+        avg_prices = self.market.get_avg_prices()
+        for good, price in avg_prices.items():
+            if price is not None:
+                self.last_prices[good] = price
+
+        # Record
+        record = DayRecord(
+            day=self.day,
+            production=production,
+            transactions=transactions,
+            unmet_needs=unmet_needs,
+            health={a.id: a.health for a in self.agents.values()},
+            wealth={a.id: a.money for a in self.agents.values()},
+            prices=dict(self.last_prices)
+        )
+        self.history.append(record)
+
+        return record
+
+
+def format_day(record: DayRecord) -> str:
+    """Format a day's record for display."""
+    lines = [f"\n{'='*50}", f"DAY {record.day}", "="*50]
+
+    # Production
+    lines.append("\nProduction:")
+    for agent_id in sorted(record.production.keys()):
+        good, amount = record.production[agent_id]
+        lines.append(f"  {agent_id}: {amount:.1f} {good}")
+
+    # Transactions
+    lines.append("\nTransactions:")
+    if record.transactions:
+        for t in record.transactions:
+            lines.append(f"  {t.seller_id} sells {t.quantity:.1f} {t.good} to {t.buyer_id} @ {t.price:.2f} = {t.total:.2f}")
+    else:
+        lines.append("  (none)")
+
+    # Unmet needs
+    if record.unmet_needs:
+        lines.append("\nUnmet Needs:")
+        for agent_id, unmet in record.unmet_needs.items():
+            needs = ", ".join(f"{g}: {v:.1f}" for g, v in unmet.items() if v > 0)
+            lines.append(f"  {agent_id}: {needs}")
+
+    # Health
+    lines.append("\nHealth:")
+    health_str = "  " + " | ".join(f"{aid}:{h:.0f}" for aid, h in sorted(record.health.items()))
+    lines.append(health_str)
+
+    # Wealth
+    lines.append("\nWealth:")
+    wealth_str = "  " + " | ".join(f"{aid}:{w:.1f}" for aid, w in sorted(record.wealth.items()))
+    lines.append(wealth_str)
+    total = sum(record.wealth.values())
+    lines.append(f"  Total: {total:.1f}")
+
+    # Prices
+    lines.append("\nMarket Prices:")
+    lines.append(f"  Food: {record.prices.get('food', 'N/A'):.2f} | Wood: {record.prices.get('wood', 'N/A'):.2f}")
+
+    return "\n".join(lines)
+
+
+def format_status(world: World) -> str:
+    """Format current world status."""
+    lines = [f"\n{'='*50}", f"STATUS (Day {world.day})", "="*50]
+
+    lines.append("\nAgents:")
+    lines.append(f"  {'ID':<4} {'Money':>8} {'Food':>6} {'Wood':>6} {'Health':>7} {'Ask F':>7} {'Ask W':>7}")
+    lines.append("  " + "-"*48)
+
+    for aid in sorted(world.agents.keys()):
+        a = world.agents[aid]
+        lines.append(f"  {a.id:<4} {a.money:>8.1f} {a.inventory['food']:>6.1f} {a.inventory['wood']:>6.1f} {a.health:>7.0f} {a.ask_prices['food']:>7.2f} {a.ask_prices['wood']:>7.2f}")
+
+    lines.append(f"\nLast Transaction Prices: Food={world.last_prices['food']:.2f} Wood={world.last_prices['wood']:.2f}")
+
+    return "\n".join(lines)
+
+
+def format_agent(world: World, agent_id: str) -> str:
+    """Format detailed agent status."""
+    if agent_id not in world.agents:
+        return f"Unknown agent: {agent_id}"
+
+    a = world.agents[agent_id]
+    skills_str = ", ".join(f"{g}={a.skills[g]}" for g in GOODS)
+    inv_str = ", ".join(f"{g}={a.inventory[g]:.2f}" for g in GOODS)
+    price_str = ", ".join(f"{g}={a.ask_prices[g]:.2f}" for g in GOODS)
+    lines = [
+        f"\n{'='*30}",
+        f"AGENT {a.id}",
+        "="*30,
+        f"Skills: {skills_str}",
+        f"Money: {a.money:.2f}",
+        f"Inventory: {inv_str}",
+        f"Health: {a.health:.0f}",
+        f"Ask Prices: {price_str}",
+    ]
+    return "\n".join(lines)
+
+
+def format_history(world: World) -> str:
+    """Format price and wealth history."""
+    if not world.history:
+        return "No history yet."
+
+    lines = [f"\n{'='*50}", "HISTORY", "="*50]
+
+    lines.append("\nPrice Trend:")
+    lines.append(f"  {'Day':>4} {'Food':>8} {'Wood':>8}")
+    for r in world.history[-10:]:  # Last 10 days
+        lines.append(f"  {r.day:>4} {r.prices.get('food', 0):>8.2f} {r.prices.get('wood', 0):>8.2f}")
+
+    lines.append("\nWealth Trend (total):")
+    for r in world.history[-10:]:
+        total = sum(r.wealth.values())
+        lines.append(f"  Day {r.day}: {total:.1f}")
+
+    return "\n".join(lines)
+
+
+def print_help():
+    print("\nCommands:")
+    print("  [return]      - advance 1 day")
+    print("  s [N]         - advance N days (default 1)")
+    print("  status        - show current state")
+    print("  agent X       - show agent X details")
+    print("  history       - show price/wealth trends")
+    print("  q             - exit")
+
+
+def repl():
+    """Main REPL loop."""
+    world = World()
+
+    print("\n" + "="*50)
+    print("VILLAGE ECONOMY SIMULATION v0")
+    print("="*50)
+    print_help()
+    print("\nStarting simulation...")
+    print(format_status(world))
+
+    while True:
+        try:
+            cmd = input("\n> ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\nGoodbye!")
+            break
+
+        if not cmd:
+            cmd = "s"
+
+        parts = cmd.split()
+        action = parts[0]
+
+        if action == "?":
+            print_help()
+            continue
+
+        if action in ("quit", "q"):
+            print("Goodbye!")
+            break
+
+        elif action == "s":
+            n = 1
+            if len(parts) >= 2:
+                try:
+                    n = int(parts[1])
+                except ValueError:
+                    print("Invalid number")
+                    continue
+
+            for _ in range(n):
+                record = world.step()
+                print(format_day(record))
+
+        elif action == "status":
+            print(format_status(world))
+
+        elif action == "agent":
+            if len(parts) < 2:
+                print("Usage: agent X")
+                continue
+            print(format_agent(world, parts[1].upper()))
+
+        elif action == "history":
+            print(format_history(world))
+
+        else:
+            print(f"Unknown command: {cmd}")
+
+
+if __name__ == "__main__":
+    repl()
