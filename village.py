@@ -84,17 +84,22 @@ class Agent:
 
     def get_effort(self) -> float:
         target = CONFIG.daily_consumption + CONFIG.buffer_days
-        shortage = 0.0
+        total_shortage = 0.0
         for g in GOODS:
-            shortage += max(0, target - self.inventory[g])
+            total_shortage += max(0, target - self.inventory[g])
 
-        if shortage <= 0:
+        if total_shortage <= 0:
             return CONFIG.min_effort
 
-        effort = CONFIG.min_effort + (shortage / len(GOODS)) * (CONFIG.max_effort - CONFIG.min_effort)
+        effort = CONFIG.min_effort + (total_shortage / len(GOODS)) * (CONFIG.max_effort - CONFIG.min_effort)
         return min(CONFIG.max_effort, effort)
 
     def produce(self, good: str) -> tuple[float, float]:
+        # Don't produce if already at surplus for this good
+        target = CONFIG.daily_consumption + CONFIG.buffer_days
+        if self.inventory[good] >= target:
+            return 0.0, 0.0
+
         effort = self.get_effort()
         amount = effort * self.skills.get(good, 0)
         self.inventory[good] += amount
