@@ -224,14 +224,16 @@ class Market:
 
     def _try_execute_transaction(self, buyer_id: str, buyer: Agent, good: str,
                                   need: float, offer: Offer, agents: dict[str, Agent]) -> float:
-        buy_qty = self._calculate_buy_quantity(buyer, need, offer)
+        buy_qty = self._calculate_buy_quantity(buyer, good, need, offer)
         if buy_qty >= CONFIG.min_trade:
             self._execute_transaction(buyer_id, buyer, good, buy_qty, offer, agents)
             need -= buy_qty
         return need
 
-    def _calculate_buy_quantity(self, buyer: Agent, need: float, offer: Offer) -> float:
-        affordable = buyer.money / offer.price
+    def _calculate_buy_quantity(self, buyer: Agent, good: str, need: float, offer: Offer) -> float:
+        desperation = self._buyer_desperation(buyer, good)
+        effective_price = offer.price * desperation
+        affordable = buyer.money / effective_price
         return min(need, offer.quantity, affordable)
 
     def _buyer_desperation(self, buyer: Agent, good: str) -> float:
@@ -295,16 +297,22 @@ class World:
         self.history: list[DayRecord] = []
         self.last_prices = {g: CONFIG.initial_price for g in GOODS}
 
-    def _create_agents(self) -> dict[str, Agent]:
-        specs = [
-            ("A", {"food": 1.5, "wood": 0.4}),
-            ("B", {"food": 1.5, "wood": 0.5}),
-            ("C", {"food": 1.5, "wood": 1.5}),
-            ("D", {"food": 1.5, "wood": 1.5}),
-            ("E", {"food": 0.5, "wood": 1.5}),
-            ("F", {"food": 0.4, "wood": 1.5}),
+    def _create_agents(self, population: int = 6) -> dict[str, Agent]:
+        # Skill templates: food specialists, generalists, wood specialists
+        templates = [
+            {"food": 1.5, "wood": 0.4},  # food specialist
+            {"food": 1.5, "wood": 0.5},  # food specialist
+            {"food": 1.5, "wood": 1.5},  # generalist
+            {"food": 1.5, "wood": 1.5},  # generalist
+            {"food": 0.5, "wood": 1.5},  # wood specialist
+            {"food": 0.4, "wood": 1.5},  # wood specialist
         ]
-        return {id: Agent(id, skills) for id, skills in specs}
+        agents = {}
+        for i in range(population):
+            skills = templates[i % len(templates)]
+            agent_id = f"{chr(ord('A') + (i % 26))}{i // 26 if i >= 26 else ''}".strip()
+            agents[agent_id] = Agent(agent_id, dict(skills))
+        return agents
 
     def step(self) -> DayRecord:
         self.day += 1
