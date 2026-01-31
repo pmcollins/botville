@@ -29,6 +29,7 @@ class Config:
     price_adjust_down_small: float = 0.95
     price_adjust_down_big: float = 0.90
     min_price: float = 0.01
+    min_trade: float = 0.5
 
 
 CONFIG = Config()
@@ -224,7 +225,7 @@ class Market:
     def _try_execute_transaction(self, buyer_id: str, buyer: Agent, good: str,
                                   need: float, offer: Offer, agents: dict[str, Agent]) -> float:
         buy_qty = self._calculate_buy_quantity(buyer, need, offer)
-        if buy_qty > 0:
+        if buy_qty >= CONFIG.min_trade:
             self._execute_transaction(buyer_id, buyer, good, buy_qty, offer, agents)
             need -= buy_qty
         return need
@@ -233,9 +234,25 @@ class Market:
         affordable = buyer.money / offer.price
         return min(need, offer.quantity, affordable)
 
+    def _buyer_desperation(self, buyer: Agent, good: str) -> float:
+        """Desperate buyers pay more. Returns price multiplier 1.0-2.0"""
+        # Health factor: lower health = more desperate
+        health_ratio = buyer.health / CONFIG.initial_health
+        health_desperation = 1.0 - health_ratio  # 0 to 1
+
+        # Inventory factor: lower inventory = more desperate
+        target = CONFIG.daily_consumption + CONFIG.buffer_days
+        inv_ratio = min(1.0, buyer.inventory[good] / target)
+        inv_desperation = 1.0 - inv_ratio  # 0 to 1
+
+        # Combined: max 2x price when fully desperate
+        return 1.0 + max(health_desperation, inv_desperation)
+
     def _execute_transaction(self, buyer_id: str, buyer: Agent, good: str,
                               qty: float, offer: Offer, agents: dict[str, Agent]):
-        total = qty * offer.price
+        desperation = self._buyer_desperation(buyer, good)
+        price = offer.price * desperation
+        total = qty * price
 
         buyer.money = max(0, buyer.money - total)
         buyer.inventory[good] += qty
@@ -251,7 +268,7 @@ class Market:
             seller_id=offer.seller_id,
             good=good,
             quantity=qty,
-            price=offer.price,
+            price=price,
             total=total
         ))
 
@@ -295,7 +312,7 @@ class World:
         transactions = self._run_market()
         unmet_needs = self._run_consumption()
         self._run_price_adjustments()
-        self._update_market_prices()
+        self._update_market_prices(unmet_needs)
         return self._record_day(production, transactions, unmet_needs)
 
     def _run_production(self) -> dict:
@@ -324,11 +341,19 @@ class World:
         for agent in self.agents.values():
             agent.adjust_prices()
 
-    def _update_market_prices(self):
+    def _update_market_prices(self, unmet_needs: dict):
         avg_prices = self.market.get_avg_prices()
-        for good, price in avg_prices.items():
-            if price is not None:
-                self.last_prices[good] = price
+        for good in GOODS:
+            if avg_prices.get(good) is not None:
+                self.last_prices[good] = avg_prices[good]
+            else:
+                # No transactions - check if there was unmet demand
+                total_unmet = sum(
+                    unmet.get(good, 0) for unmet in unmet_needs.values()
+                )
+                if total_unmet > 0:
+                    # Scarcity - raise price
+                    self.last_prices[good] *= CONFIG.price_adjust_up_big
 
     def _record_day(self, production: dict, transactions: list, unmet_needs: dict) -> DayRecord:
         record = DayRecord(
