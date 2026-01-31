@@ -88,16 +88,26 @@ class Agent:
         for g in GOODS:
             total_shortage += max(0, target - self.inventory[g])
 
-        if total_shortage <= 0:
+        # Work harder when health is at risk
+        health_ratio = self.health / CONFIG.initial_health
+        if health_ratio < 1.0:
+            # Low health = work at max effort
+            health_urgency = (1.0 - health_ratio) * CONFIG.max_effort
+        else:
+            health_urgency = 0.0
+
+        if total_shortage <= 0 and health_urgency <= 0:
             return CONFIG.min_effort
 
-        effort = CONFIG.min_effort + (total_shortage / len(GOODS)) * (CONFIG.max_effort - CONFIG.min_effort)
+        shortage_effort = (total_shortage / len(GOODS)) * (CONFIG.max_effort - CONFIG.min_effort)
+        effort = CONFIG.min_effort + max(shortage_effort, health_urgency)
         return min(CONFIG.max_effort, effort)
 
     def produce(self, good: str) -> tuple[float, float]:
-        # Don't produce if already at surplus for this good
+        # Don't produce if at surplus AND healthy
         target = CONFIG.daily_consumption + CONFIG.buffer_days
-        if self.inventory[good] >= target:
+        healthy = self.health >= CONFIG.initial_health
+        if self.inventory[good] >= target and healthy:
             return 0.0, 0.0
 
         effort = self.get_effort()
@@ -513,9 +523,8 @@ class CompactDisplay:
             effort_bar = self._bar(effort, CONFIG.max_effort, 4, "E")
 
             activity = self._agent_activity(aid, record)
-            warning = "!" if aid in record.unmet_needs else " "
 
-            lines.append(f"{aid} [{money_bar}]  [{food_bar}] [{wood_bar}] [{health_bar}]  [{effort_bar}] {warning} {activity}")
+            lines.append(f"{aid} [{money_bar}]  [{food_bar}] [{wood_bar}] [{health_bar}]  [{effort_bar}]  {activity}")
 
         for g in GOODS:
             self.prev_prices[g] = record.prices.get(g, 0)
