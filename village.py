@@ -24,10 +24,10 @@ class Config:
     daily_consumption: float = 1.0
     health_penalty: float = 10.0
     health_recovery: float = 5.0
-    price_multiplier_sold_all: float = 1.10
-    price_multiplier_sold_none: float = 0.80
-    price_multiplier_sold_most: float = 1.05
-    price_multiplier_sold_few: float = 0.95
+    price_adjust_up_big: float = 1.10
+    price_adjust_up_small: float = 1.05
+    price_adjust_down_small: float = 0.95
+    price_adjust_down_big: float = 0.90
     min_price: float = 0.01
 
 
@@ -171,14 +171,16 @@ class Agent:
             if self.listed[good] > 0:
                 sold_ratio = self.sold[good] / self.listed[good]
 
-                if sold_ratio == 1.0:
-                    self.ask_prices[good] *= CONFIG.price_multiplier_sold_all
-                elif sold_ratio == 0:
-                    self.ask_prices[good] *= CONFIG.price_multiplier_sold_none
-                elif sold_ratio >= 0.5:
-                    self.ask_prices[good] *= CONFIG.price_multiplier_sold_most
+                if sold_ratio >= 1.0:
+                    self.ask_prices[good] *= CONFIG.price_adjust_up_big
+                elif sold_ratio >= 0.8:
+                    self.ask_prices[good] *= CONFIG.price_adjust_up_small
+                elif sold_ratio >= 0.2:
+                    pass  # stable zone - no adjustment
+                elif sold_ratio > 0:
+                    self.ask_prices[good] *= CONFIG.price_adjust_down_small
                 else:
-                    self.ask_prices[good] *= CONFIG.price_multiplier_sold_few
+                    self.ask_prices[good] *= CONFIG.price_adjust_down_big
 
                 self.ask_prices[good] = max(CONFIG.min_price, self.ask_prices[good])
 
