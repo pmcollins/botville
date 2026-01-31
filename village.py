@@ -490,9 +490,9 @@ class CompactDisplay:
             health_bar = self._bar(a.health, 100, 5, "♥")
 
             activity = self._agent_activity(aid, record)
-            warning = " ⚠" if aid in record.unmet_needs else ""
+            warning = "⚠" if aid in record.unmet_needs else " "
 
-            lines.append(f"  {aid} [{money_bar}] [{food_bar}] [{wood_bar}] [{health_bar}]{warning}  {activity}")
+            lines.append(f"  {aid} [{money_bar}] [{food_bar}] [{wood_bar}] [{health_bar}] {warning} {activity}")
 
         for g in GOODS:
             self.prev_prices[g] = record.prices.get(g, 0)
