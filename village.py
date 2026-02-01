@@ -717,7 +717,7 @@ class CompactDisplay:
 
         a = world.agents[agent_id]
         lines = [f"\n{'═'*20} AGENT {a.id} {'═'*20}"]
-        lines.append(f"  Skills: " + ", ".join(f"{g}={a.skills[g]}" for g in GOODS))
+        lines.append("  Skills: " + ", ".join(f"{g}={a.skills[g]}" for g in GOODS))
         lines.append(f"  Money:  ${a.money:.2f}")
         lines.append(f"  Food:   {a.inventory['food']:.2f}")
         lines.append(f"  Wood:   {a.inventory['wood']:.2f}")
