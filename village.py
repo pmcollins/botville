@@ -62,6 +62,7 @@ class DayRecord:
     health: dict  # {agent_id: value}
     wealth: dict  # {agent_id: value}
     prices: dict  # {good: avg_price}
+    rounds: int = 1  # trading rounds
 
 
 class Agent:
@@ -190,13 +191,49 @@ class Market:
     def __init__(self):
         self.offers: list[Offer] = []
         self.transactions: list[Transaction] = []
+        self.rounds: int = 0
 
     def clear(self, agents: dict[str, Agent]) -> list[Transaction]:
         self.transactions = []
+        self.rounds = 0
+        max_rounds = 10
+
+        while self.rounds < max_rounds:
+            self.rounds += 1
+            round_trades = self._run_trading_round(agents)
+
+            if round_trades == 0:
+                break
+
+            # Sellers who sold out raise prices and re-list
+            self._intraday_price_adjustment(agents)
+
+        return self.transactions
+
+    def _run_trading_round(self, agents: dict[str, Agent]) -> int:
+        trades_before = len(self.transactions)
         for buyer_id in self._shuffled_buyer_ids(agents):
             buyer = agents[buyer_id]
             self._process_buyer(buyer_id, buyer, agents)
-        return self.transactions
+        return len(self.transactions) - trades_before
+
+    def _intraday_price_adjustment(self, agents: dict[str, Agent]):
+        """Sellers who sold out raise prices and re-list remaining inventory"""
+        for offer in self.offers:
+            if offer.quantity <= 0:
+                seller = agents[offer.seller_id]
+                # Sold out - raise price for next round
+                seller.ask_prices[offer.good] *= CONFIG.price_adjust_up_small
+                # Re-list any remaining sellable inventory
+                reserve = CONFIG.daily_consumption + CONFIG.buffer_days
+                sellable = seller.inventory[offer.good] - reserve
+                if sellable > 0:
+                    self.offers.append(Offer(
+                        seller_id=seller.id,
+                        good=offer.good,
+                        quantity=sellable,
+                        price=seller.ask_prices[offer.good]
+                    ))
 
     def _shuffled_buyer_ids(self, agents: dict[str, Agent]) -> list[str]:
         buyer_ids = list(agents.keys())
@@ -371,7 +408,8 @@ class World:
             unmet_needs=unmet_needs,
             health={a.id: a.health for a in self.agents.values()},
             wealth={a.id: a.money for a in self.agents.values()},
-            prices=dict(self.last_prices)
+            prices=dict(self.last_prices),
+            rounds=self.market.rounds
         )
         self.history.append(record)
         return record
@@ -543,7 +581,8 @@ class CompactDisplay:
             price = record.prices.get(g, 0)
             direction = self._price_direction(g, price)
             price_parts.append(f"{g.capitalize()} ${price:>5.2f}{direction}")
-        lines.append("  " + "   ".join(price_parts))
+        rounds_info = f"  ({record.rounds} rounds)" if record.rounds > 1 else ""
+        lines.append("  " + "   ".join(price_parts) + rounds_info)
         lines.append("  ------------- state -----------  ------ today ------")
         lines.append("      $        food   wood   hp     work    trades")
 
