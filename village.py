@@ -65,10 +65,65 @@ class DayRecord:
     rounds: int = 1  # trading rounds
 
 
+class PricingStrategy(Protocol):
+    """Pluggable pricing behavior for agents"""
+
+    def adjust_ask_price(self, agent: 'Agent', good: str) -> None:
+        """Adjust ask price at end of day based on sales"""
+        ...
+
+    def on_sold_out(self, agent: 'Agent', good: str) -> None:
+        """React to selling out of a good during the day"""
+        ...
+
+    def max_buy_price(self, agent: 'Agent', good: str, base_price: float) -> float:
+        """Return maximum price willing to pay for a good"""
+        ...
+
+
+class StandardPricing:
+    """Default pricing strategy based on sales ratios and desperation"""
+
+    def adjust_ask_price(self, agent: 'Agent', good: str) -> None:
+        if agent.listed[good] > 0:
+            sold_ratio = agent.sold[good] / agent.listed[good]
+
+            if sold_ratio >= 1.0:
+                agent.ask_prices[good] *= CONFIG.price_adjust_up_big
+            elif sold_ratio >= 0.8:
+                agent.ask_prices[good] *= CONFIG.price_adjust_up_small
+            elif sold_ratio >= 0.2:
+                pass  # stable zone
+            elif sold_ratio > 0:
+                agent.ask_prices[good] *= CONFIG.price_adjust_down_small
+            else:
+                agent.ask_prices[good] *= CONFIG.price_adjust_down_big
+
+            agent.ask_prices[good] = max(CONFIG.min_price, agent.ask_prices[good])
+
+    def on_sold_out(self, agent: 'Agent', good: str) -> None:
+        """Raise price when sold out mid-day"""
+        agent.ask_prices[good] *= CONFIG.price_adjust_up_small
+
+    def max_buy_price(self, agent: 'Agent', good: str, base_price: float) -> float:
+        """Desperate buyers pay more. Returns max price (1x-2x base)"""
+        health_ratio = agent.health / CONFIG.initial_health
+        health_desperation = 1.0 - health_ratio
+
+        target = CONFIG.daily_consumption + CONFIG.buffer_days
+        inv_ratio = min(1.0, agent.inventory[good] / target)
+        inv_desperation = 1.0 - inv_ratio
+
+        multiplier = 1.0 + max(health_desperation, inv_desperation)
+        return base_price * multiplier
+
+
 class Agent:
-    def __init__(self, agent_id: str, skills: dict[str, float]):
+    def __init__(self, agent_id: str, skills: dict[str, float],
+                 pricing_strategy: PricingStrategy = None):
         self.id = agent_id
         self.skills = skills
+        self.pricing = pricing_strategy or StandardPricing()
 
         self.money = CONFIG.initial_money
         self.inventory = {g: CONFIG.initial_inventory for g in GOODS}
@@ -170,21 +225,28 @@ class Agent:
 
     def adjust_prices(self):
         for good in GOODS:
-            if self.listed[good] > 0:
-                sold_ratio = self.sold[good] / self.listed[good]
+            self.pricing.adjust_ask_price(self, good)
 
-                if sold_ratio >= 1.0:
-                    self.ask_prices[good] *= CONFIG.price_adjust_up_big
-                elif sold_ratio >= 0.8:
-                    self.ask_prices[good] *= CONFIG.price_adjust_up_small
-                elif sold_ratio >= 0.2:
-                    pass  # stable zone - no adjustment
-                elif sold_ratio > 0:
-                    self.ask_prices[good] *= CONFIG.price_adjust_down_small
-                else:
-                    self.ask_prices[good] *= CONFIG.price_adjust_down_big
+    def on_sold_out(self, good: str):
+        """Called when agent sells out of a good mid-day"""
+        self.pricing.on_sold_out(self, good)
 
-                self.ask_prices[good] = max(CONFIG.min_price, self.ask_prices[good])
+    def max_buy_price(self, good: str, base_price: float) -> float:
+        """Return maximum price willing to pay for a good"""
+        return self.pricing.max_buy_price(self, good, base_price)
+
+    def create_offer_for(self, good: str) -> Optional[Offer]:
+        """Create a new offer for sellable inventory"""
+        reserve = CONFIG.daily_consumption + CONFIG.buffer_days
+        sellable = self.inventory[good] - reserve
+        if sellable > 0:
+            return Offer(
+                seller_id=self.id,
+                good=good,
+                quantity=sellable,
+                price=self.ask_prices[good]
+            )
+        return None
 
 
 class Market:
@@ -218,22 +280,15 @@ class Market:
         return len(self.transactions) - trades_before
 
     def _intraday_price_adjustment(self, agents: dict[str, Agent]):
-        """Sellers who sold out raise prices and re-list remaining inventory"""
+        """Let sellers who sold out decide how to respond"""
         for offer in self.offers:
             if offer.quantity <= 0:
                 seller = agents[offer.seller_id]
-                # Sold out - raise price for next round
-                seller.ask_prices[offer.good] *= CONFIG.price_adjust_up_small
-                # Re-list any remaining sellable inventory
-                reserve = CONFIG.daily_consumption + CONFIG.buffer_days
-                sellable = seller.inventory[offer.good] - reserve
-                if sellable > 0:
-                    self.offers.append(Offer(
-                        seller_id=seller.id,
-                        good=offer.good,
-                        quantity=sellable,
-                        price=seller.ask_prices[offer.good]
-                    ))
+                seller.on_sold_out(offer.good)
+                # Let seller re-list if they have more
+                new_offer = seller.create_offer_for(offer.good)
+                if new_offer:
+                    self.offers.append(new_offer)
 
     def _shuffled_buyer_ids(self, agents: dict[str, Agent]) -> list[str]:
         buyer_ids = list(agents.keys())
@@ -268,29 +323,13 @@ class Market:
         return need
 
     def _calculate_buy_quantity(self, buyer: Agent, good: str, need: float, offer: Offer) -> float:
-        desperation = self._buyer_desperation(buyer, good)
-        effective_price = offer.price * desperation
+        effective_price = buyer.max_buy_price(good, offer.price)
         affordable = buyer.money / effective_price
         return min(need, offer.quantity, affordable)
 
-    def _buyer_desperation(self, buyer: Agent, good: str) -> float:
-        """Desperate buyers pay more. Returns price multiplier 1.0-2.0"""
-        # Health factor: lower health = more desperate
-        health_ratio = buyer.health / CONFIG.initial_health
-        health_desperation = 1.0 - health_ratio  # 0 to 1
-
-        # Inventory factor: lower inventory = more desperate
-        target = CONFIG.daily_consumption + CONFIG.buffer_days
-        inv_ratio = min(1.0, buyer.inventory[good] / target)
-        inv_desperation = 1.0 - inv_ratio  # 0 to 1
-
-        # Combined: max 2x price when fully desperate
-        return 1.0 + max(health_desperation, inv_desperation)
-
     def _execute_transaction(self, buyer_id: str, buyer: Agent, good: str,
                               qty: float, offer: Offer, agents: dict[str, Agent]):
-        desperation = self._buyer_desperation(buyer, good)
-        price = offer.price * desperation
+        price = buyer.max_buy_price(good, offer.price)
         total = qty * price
 
         buyer.money = max(0, buyer.money - total)
@@ -334,7 +373,7 @@ class World:
         self.history: list[DayRecord] = []
         self.last_prices = {g: CONFIG.initial_price for g in GOODS}
 
-    def _create_agents(self, population: int = 6) -> dict[str, Agent]:
+    def _create_agents(self, population: int = 12) -> dict[str, Agent]:
         # Skill templates: food specialists, generalists, wood specialists
         templates = [
             {"food": 1.5, "wood": 0.4},  # food specialist
@@ -671,6 +710,11 @@ def repl(display: Display = None):
     print("\n" + "═"*50)
     print("VILLAGE ECONOMY SIMULATION v0")
     print("═"*50)
+    print("\nAgents:")
+    print("      food  wood")
+    for aid in sorted(world.agents.keys()):
+        a = world.agents[aid]
+        print(f"  {aid}   {a.skills['food']:>3.1f}   {a.skills['wood']:>3.1f}")
     print(display.render_help())
 
     while True:

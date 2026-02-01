@@ -97,6 +97,19 @@ Prices emerge from:
 - Specialists produce more of their good but depend on trade
 - Switching production is free (no switching cost)
 
+## Architecture
+
+### Agent-Centric Design
+All decision-making logic lives in the Agent class. The Market only facilitates transactions—it has no agency of its own.
+
+### Pluggable Pricing Strategy
+Each agent has a `PricingStrategy` that controls:
+- `adjust_ask_price(agent, good)` - end-of-day price adjustment based on sales
+- `on_sold_out(agent, good)` - mid-day reaction to selling out
+- `max_buy_price(agent, good, base_price)` - willingness to pay (desperation pricing)
+
+The default `StandardPricing` implements the behaviors documented above. Different agents can use different strategies.
+
 ## Configuration
 
 ```python
