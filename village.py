@@ -90,14 +90,14 @@ class StandardProduction:
     def choose_good(self, agent: 'Agent', prices: dict[str, float]) -> str:
         return max(
             GOODS,
-            key=lambda g: prices.get(g, self.config.initial_price) * agent.skills.get(g, 0)
+            key=lambda g: prices.get(g, self.config.initial_price) * agent.get_skill(g)
         )
 
     def get_effort(self, agent: 'Agent') -> float:
         target = self.config.daily_consumption + self.config.buffer_days
-        total_shortage = sum(max(0.0, target - agent.inventory[g]) for g in GOODS)
+        total_shortage = sum(max(0.0, target - agent.get_inventory(g)) for g in GOODS)
 
-        health_ratio = agent.health / self.config.initial_health
+        health_ratio = agent.get_health() / self.config.initial_health
         health_urgency = (1.0 - health_ratio) * self.config.max_effort if health_ratio < 1.0 else 0.0
 
         if total_shortage <= 0 and health_urgency <= 0:
@@ -109,8 +109,8 @@ class StandardProduction:
 
     def should_produce(self, agent: 'Agent', good: str) -> bool:
         target = self.config.daily_consumption + self.config.buffer_days
-        healthy = agent.health >= self.config.initial_health
-        at_surplus = agent.inventory[good] >= target
+        healthy = agent.get_health() >= self.config.initial_health
+        at_surplus = agent.get_inventory(good) >= target
         return not (at_surplus and healthy)
 
 
@@ -137,33 +137,32 @@ class StandardPricing:
         self.config = config
 
     def adjust_ask_price(self, agent: 'Agent', good: str) -> None:
-        if agent.listed[good] > 0:
-            sold_ratio = agent.sold[good] / agent.listed[good]
+        listed = agent.get_listed(good)
+        if listed > 0:
+            sold_ratio = agent.get_sold(good) / listed
 
             if sold_ratio >= 1.0:
-                agent.ask_prices[good] *= self.config.price_adjust_up_big
+                agent.multiply_ask_price(good, self.config.price_adjust_up_big)
             elif sold_ratio >= 0.8:
-                agent.ask_prices[good] *= self.config.price_adjust_up_small
+                agent.multiply_ask_price(good, self.config.price_adjust_up_small)
             elif sold_ratio >= 0.2:
                 pass  # stable zone
             elif sold_ratio > 0:
-                agent.ask_prices[good] *= self.config.price_adjust_down_small
+                agent.multiply_ask_price(good, self.config.price_adjust_down_small)
             else:
-                agent.ask_prices[good] *= self.config.price_adjust_down_big
-
-            agent.ask_prices[good] = max(self.config.min_price, agent.ask_prices[good])
+                agent.multiply_ask_price(good, self.config.price_adjust_down_big)
 
     def on_sold_out(self, agent: 'Agent', good: str) -> None:
         """Raise price when sold out mid-day"""
-        agent.ask_prices[good] *= self.config.price_adjust_up_small
+        agent.multiply_ask_price(good, self.config.price_adjust_up_small)
 
     def max_buy_price(self, agent: 'Agent', good: str, base_price: float) -> float:
         """Desperate buyers pay more. Returns max price (1x-2x base)"""
-        health_ratio = agent.health / self.config.initial_health
+        health_ratio = agent.get_health() / self.config.initial_health
         health_desperation = 1.0 - health_ratio
 
         target = self.config.daily_consumption + self.config.buffer_days
-        inv_ratio = min(1.0, agent.inventory[good] / target)
+        inv_ratio = min(1.0, agent.get_inventory(good) / target)
         inv_desperation = 1.0 - inv_ratio
 
         multiplier = 1.0 + max(health_desperation, inv_desperation)
@@ -174,61 +173,108 @@ class Agent:
     def __init__(self, agent_id: str, skills: dict[str, float], config: Config,
                  production_strategy: Optional[ProductionStrategy] = None,
                  pricing_strategy: Optional[PricingStrategy] = None):
-        self.id = agent_id
-        self.skills = skills
-        self.config = config
-        self.production = production_strategy or StandardProduction(config)
-        self.pricing = pricing_strategy or StandardPricing(config)
+        self._id = agent_id
+        self._skills = skills
+        self._config = config
+        self._production = production_strategy or StandardProduction(config)
+        self._pricing = pricing_strategy or StandardPricing(config)
 
-        self.money = config.initial_money
-        self.inventory = {g: config.initial_inventory for g in GOODS}
-        self.health = config.initial_health
-        self.ask_prices = {g: config.initial_price for g in GOODS}
-        self.listed = {g: 0.0 for g in GOODS}
-        self.sold = {g: 0.0 for g in GOODS}
+        self._money = config.initial_money
+        self._inventory = {g: config.initial_inventory for g in GOODS}
+        self._health = config.initial_health
+        self._ask_prices = {g: config.initial_price for g in GOODS}
+        self._listed = {g: 0.0 for g in GOODS}
+        self._sold = {g: 0.0 for g in GOODS}
+
+    # --- Accessors ---
+    def get_id(self) -> str:
+        return self._id
+
+    def get_skill(self, good: str) -> float:
+        return self._skills.get(good, 0.0)
+
+    def get_skills(self) -> dict[str, float]:
+        return dict(self._skills)
+
+    def get_money(self) -> float:
+        return self._money
+
+    def get_inventory(self, good: str) -> float:
+        return self._inventory.get(good, 0.0)
+
+    def get_health(self) -> float:
+        return self._health
+
+    def get_ask_price(self, good: str) -> float:
+        return self._ask_prices.get(good, 0.0)
+
+    def get_listed(self, good: str) -> float:
+        return self._listed.get(good, 0.0)
+
+    def get_sold(self, good: str) -> float:
+        return self._sold.get(good, 0.0)
+
+    # --- Mutators ---
+    def add_money(self, amount: float) -> None:
+        self._money += amount
+
+    def deduct_money(self, amount: float) -> None:
+        self._money = max(0.0, self._money - amount)
+
+    def add_inventory(self, good: str, amount: float) -> None:
+        self._inventory[good] = self._inventory.get(good, 0.0) + amount
+
+    def record_sale(self, good: str, quantity: float) -> None:
+        self._sold[good] = self._sold.get(good, 0.0) + quantity
+
+    def set_ask_price(self, good: str, price: float) -> None:
+        self._ask_prices[good] = max(self._config.min_price, price)
+
+    def multiply_ask_price(self, good: str, factor: float) -> None:
+        self._ask_prices[good] = max(self._config.min_price, self._ask_prices[good] * factor)
 
     def decide_production(self, prices: dict[str, float]) -> str:
-        return self.production.choose_good(self, prices)
+        return self._production.choose_good(self, prices)
 
     def get_effort(self) -> float:
-        return self.production.get_effort(self)
+        return self._production.get_effort(self)
 
     def produce(self, good: str) -> tuple[float, float]:
-        if not self.production.should_produce(self, good):
+        if not self._production.should_produce(self, good):
             return 0.0, 0.0
 
         effort = self.get_effort()
-        amount = effort * self.skills.get(good, 0)
-        self.inventory[good] += amount
+        amount = effort * self._skills.get(good, 0)
+        self._inventory[good] += amount
         return amount, effort
 
     def create_offers(self) -> list[Offer]:
         offers = []
-        reserve = self.config.daily_consumption + self.config.buffer_days
+        reserve = self._config.daily_consumption + self._config.buffer_days
 
         for good in GOODS:
-            sellable = self.inventory[good] - reserve
+            sellable = self._inventory[good] - reserve
             if sellable > 0:
                 offers.append(Offer(
-                    seller_id=self.id,
+                    seller_id=self._id,
                     good=good,
                     quantity=sellable,
-                    price=self.ask_prices[good]
+                    price=self._ask_prices[good]
                 ))
-                self.listed[good] = sellable
+                self._listed[good] = sellable
             else:
-                self.listed[good] = 0.0
-            self.sold[good] = 0.0
+                self._listed[good] = 0.0
+            self._sold[good] = 0.0
 
         return offers
 
     def calculate_need(self, good: str) -> float:
-        target = self.config.daily_consumption + self.config.buffer_days
-        need = target - self.inventory[good]
+        target = self._config.daily_consumption + self._config.buffer_days
+        need = target - self._inventory[good]
         return max(0.0, need)
 
     def buy_priority(self) -> list[str]:
-        return sorted(GOODS, key=lambda g: self.inventory[g])
+        return sorted(GOODS, key=lambda g: self._inventory[g])
 
     def consume(self) -> dict[str, float]:
         unmet = self._consume_goods()
@@ -238,61 +284,70 @@ class Agent:
     def _consume_goods(self) -> dict[str, float]:
         unmet = {}
         for good in GOODS:
-            if self.inventory[good] >= self.config.daily_consumption:
-                self.inventory[good] -= self.config.daily_consumption
+            if self._inventory[good] >= self._config.daily_consumption:
+                self._inventory[good] -= self._config.daily_consumption
                 unmet[good] = 0.0
             else:
-                unmet[good] = self.config.daily_consumption - self.inventory[good]
-                self.inventory[good] = 0.0
-                self.health -= self.config.health_penalty
+                unmet[good] = self._config.daily_consumption - self._inventory[good]
+                self._inventory[good] = 0.0
+                self._health -= self._config.health_penalty
         return unmet
 
     def _update_health(self, unmet: dict[str, float]):
         all_needs_met = all(unmet[g] == 0 for g in GOODS)
         if all_needs_met:
-            self.health = min(self.config.initial_health, self.health + self.config.health_recovery)
-        self.health = max(0.0, self.health)
+            self._health = min(self._config.initial_health, self._health + self._config.health_recovery)
+        self._health = max(0.0, self._health)
 
     def adjust_prices(self):
         for good in GOODS:
-            self.pricing.adjust_ask_price(self, good)
+            self._pricing.adjust_ask_price(self, good)
 
     def on_sold_out(self, good: str):
         """Called when agent sells out of a good mid-day"""
-        self.pricing.on_sold_out(self, good)
+        self._pricing.on_sold_out(self, good)
 
     def max_buy_price(self, good: str, base_price: float) -> float:
         """Return maximum price willing to pay for a good"""
-        return self.pricing.max_buy_price(self, good, base_price)
+        return self._pricing.max_buy_price(self, good, base_price)
 
     def create_offer_for(self, good: str) -> Optional[Offer]:
         """Create a new offer for sellable inventory"""
-        reserve = self.config.daily_consumption + self.config.buffer_days
-        sellable = self.inventory[good] - reserve
+        reserve = self._config.daily_consumption + self._config.buffer_days
+        sellable = self._inventory[good] - reserve
         if sellable > 0:
             return Offer(
-                seller_id=self.id,
+                seller_id=self._id,
                 good=good,
                 quantity=sellable,
-                price=self.ask_prices[good]
+                price=self._ask_prices[good]
             )
         return None
 
 
 class Market:
     def __init__(self, config: Config):
-        self.config = config
-        self.offers: list[Offer] = []
-        self.transactions: list[Transaction] = []
-        self.rounds: int = 0
+        self._config = config
+        self._offers: list[Offer] = []
+        self._transactions: list[Transaction] = []
+        self._rounds: int = 0
+
+    def get_rounds(self) -> int:
+        return self._rounds
+
+    def reset_offers(self) -> None:
+        self._offers = []
+
+    def add_offers(self, offers: list[Offer]) -> None:
+        self._offers.extend(offers)
 
     def clear(self, agents: dict[str, Agent]) -> list[Transaction]:
-        self.transactions = []
-        self.rounds = 0
+        self._transactions = []
+        self._rounds = 0
         max_rounds = 10
 
-        while self.rounds < max_rounds:
-            self.rounds += 1
+        while self._rounds < max_rounds:
+            self._rounds += 1
             round_trades = self._run_trading_round(agents)
 
             if round_trades == 0:
@@ -301,25 +356,25 @@ class Market:
             # Sellers who sold out raise prices and re-list
             self._intraday_price_adjustment(agents)
 
-        return self.transactions
+        return self._transactions
 
     def _run_trading_round(self, agents: dict[str, Agent]) -> int:
-        trades_before = len(self.transactions)
+        trades_before = len(self._transactions)
         for buyer_id in self._shuffled_buyer_ids(agents):
             buyer = agents[buyer_id]
             self._process_buyer(buyer_id, buyer, agents)
-        return len(self.transactions) - trades_before
+        return len(self._transactions) - trades_before
 
     def _intraday_price_adjustment(self, agents: dict[str, Agent]):
         """Let sellers who sold out decide how to respond"""
-        for offer in self.offers:
+        for offer in self._offers:
             if offer.quantity <= 0:
                 seller = agents[offer.seller_id]
                 seller.on_sold_out(offer.good)
                 # Let seller re-list if they have more
                 new_offer = seller.create_offer_for(offer.good)
                 if new_offer:
-                    self.offers.append(new_offer)
+                    self._offers.append(new_offer)
 
     def _shuffled_buyer_ids(self, agents: dict[str, Agent]) -> list[str]:
         buyer_ids = list(agents.keys())
@@ -334,28 +389,28 @@ class Market:
 
     def _buy_good(self, buyer_id: str, buyer: Agent, good: str, need: float, agents: dict[str, Agent]):
         for offer in self._sorted_offers_for(good):
-            if need <= 0 or buyer.money <= 0:
+            if need <= 0 or buyer.get_money() <= 0:
                 break
             if offer.seller_id == buyer_id:
                 continue
             need = self._try_execute_transaction(buyer_id, buyer, good, need, offer, agents)
 
     def _sorted_offers_for(self, good: str) -> list[Offer]:
-        available = [o for o in self.offers if o.good == good and o.quantity > 0]
+        available = [o for o in self._offers if o.good == good and o.quantity > 0]
         available.sort(key=lambda o: o.price)
         return available
 
     def _try_execute_transaction(self, buyer_id: str, buyer: Agent, good: str,
                                   need: float, offer: Offer, agents: dict[str, Agent]) -> float:
         buy_qty = self._calculate_buy_quantity(buyer, good, need, offer)
-        if buy_qty >= self.config.min_trade:
+        if buy_qty >= self._config.min_trade:
             self._execute_transaction(buyer_id, buyer, good, buy_qty, offer, agents)
             need -= buy_qty
         return need
 
     def _calculate_buy_quantity(self, buyer: Agent, good: str, need: float, offer: Offer) -> float:
         effective_price = buyer.max_buy_price(good, offer.price)
-        affordable = buyer.money / effective_price
+        affordable = buyer.get_money() / effective_price
         return min(need, offer.quantity, affordable)
 
     def _execute_transaction(self, buyer_id: str, buyer: Agent, good: str,
@@ -363,16 +418,16 @@ class Market:
         price = buyer.max_buy_price(good, offer.price)
         total = qty * price
 
-        buyer.money = max(0.0, buyer.money - total)
-        buyer.inventory[good] += qty
+        buyer.deduct_money(total)
+        buyer.add_inventory(good, qty)
 
         seller = agents[offer.seller_id]
-        seller.money += total
-        seller.sold[good] += qty
+        seller.add_money(total)
+        seller.record_sale(good, qty)
 
         offer.quantity -= qty
 
-        self.transactions.append(Transaction(
+        self._transactions.append(Transaction(
             buyer_id=buyer_id,
             seller_id=offer.seller_id,
             good=good,
@@ -381,12 +436,12 @@ class Market:
             total=total
         ))
 
-        return self.transactions
+        return self._transactions
 
     def get_avg_prices(self) -> dict[str, Optional[float]]:
         prices = {}
         for good in GOODS:
-            txns = [t for t in self.transactions if t.good == good]
+            txns = [t for t in self._transactions if t.good == good]
             if txns:
                 total_value = sum(t.total for t in txns)
                 total_qty = sum(t.quantity for t in txns)
@@ -449,13 +504,13 @@ class World:
         for agent in self.agents.values():
             good = agent.decide_production(self.last_prices)
             amount, effort = agent.produce(good)
-            production[agent.id] = (good, amount, effort)
+            production[agent.get_id()] = (good, amount, effort)
         return production
 
     def _run_market(self) -> list[Transaction]:
-        self.market.offers = []
+        self.market.reset_offers()
         for agent in self.agents.values():
-            self.market.offers.extend(agent.create_offers())
+            self.market.add_offers(agent.create_offers())
         return self.market.clear(self.agents)
 
     def _run_consumption(self) -> dict:
@@ -463,7 +518,7 @@ class World:
         for agent in self.agents.values():
             unmet = agent.consume()
             if any(unmet[g] > 0 for g in GOODS):
-                unmet_needs[agent.id] = unmet
+                unmet_needs[agent.get_id()] = unmet
         return unmet_needs
 
     def _run_price_adjustments(self):
@@ -491,10 +546,10 @@ class World:
             production=production,
             transactions=transactions,
             unmet_needs=unmet_needs,
-            health={a.id: a.health for a in self.agents.values()},
-            wealth={a.id: a.money for a in self.agents.values()},
+            health={a.get_id(): a.get_health() for a in self.agents.values()},
+            wealth={a.get_id(): a.get_money() for a in self.agents.values()},
             prices=dict(self.last_prices),
-            rounds=self.market.rounds
+            rounds=self.market.get_rounds()
         )
         self.history.append(record)
         return record
@@ -554,7 +609,7 @@ class VerboseDisplay:
 
         for aid in sorted(world.agents.keys()):
             a = world.agents[aid]
-            lines.append(f"  {a.id:<4} {a.money:>8.1f} {a.inventory['food']:>6.1f} {a.inventory['wood']:>6.1f} {a.health:>7.0f} {a.ask_prices['food']:>7.2f} {a.ask_prices['wood']:>7.2f}")
+            lines.append(f"  {a.get_id():<4} {a.get_money():>8.1f} {a.get_inventory('food'):>6.1f} {a.get_inventory('wood'):>6.1f} {a.get_health():>7.0f} {a.get_ask_price('food'):>7.2f} {a.get_ask_price('wood'):>7.2f}")
 
         lines.append(f"\nLast Transaction Prices: Food={world.last_prices['food']:.2f} Wood={world.last_prices['wood']:.2f}")
 
@@ -565,17 +620,17 @@ class VerboseDisplay:
             return f"Unknown agent: {agent_id}"
 
         a = world.agents[agent_id]
-        skills_str = ", ".join(f"{g}={a.skills[g]}" for g in GOODS)
-        inv_str = ", ".join(f"{g}={a.inventory[g]:.2f}" for g in GOODS)
-        price_str = ", ".join(f"{g}={a.ask_prices[g]:.2f}" for g in GOODS)
+        skills_str = ", ".join(f"{g}={a.get_skill(g)}" for g in GOODS)
+        inv_str = ", ".join(f"{g}={a.get_inventory(g):.2f}" for g in GOODS)
+        price_str = ", ".join(f"{g}={a.get_ask_price(g):.2f}" for g in GOODS)
         lines = [
             f"\n{'='*30}",
-            f"AGENT {a.id}",
+            f"AGENT {a.get_id()}",
             "="*30,
             f"Skills: {skills_str}",
-            f"Money: {a.money:.2f}",
+            f"Money: {a.get_money():.2f}",
             f"Inventory: {inv_str}",
-            f"Health: {a.health:.0f}",
+            f"Health: {a.get_health():.0f}",
             f"Ask Prices: {price_str}",
         ]
         return "\n".join(lines)
@@ -673,10 +728,10 @@ class CompactDisplay:
 
         for aid in sorted(world.agents.keys()):
             a = world.agents[aid]
-            money_bar = self._bar(a.money, self.max_money, 8, "$")
-            food_bar = self._bar(a.inventory["food"], self.max_inventory, 4, "F")
-            wood_bar = self._bar(a.inventory["wood"], self.max_inventory, 4, "W")
-            health_bar = self._bar(a.health, 100, 3, "H")
+            money_bar = self._bar(a.get_money(), self.max_money, 8, "$")
+            food_bar = self._bar(a.get_inventory("food"), self.max_inventory, 4, "F")
+            wood_bar = self._bar(a.get_inventory("wood"), self.max_inventory, 4, "W")
+            health_bar = self._bar(a.get_health(), 100, 3, "H")
 
             _, _, effort = record.production[aid]
             effort_bar = self._bar(effort, world.config.max_effort, 4, "E")
@@ -705,10 +760,10 @@ class CompactDisplay:
         lines.append("        $        food   wood   hp")
         for aid in sorted(world.agents.keys()):
             a = world.agents[aid]
-            money_bar = self._bar(a.money, self.max_money, 8, "$")
-            food_bar = self._bar(a.inventory["food"], self.max_inventory, 4, "F")
-            wood_bar = self._bar(a.inventory["wood"], self.max_inventory, 4, "W")
-            health_bar = self._bar(a.health, 100, 3, "H")
+            money_bar = self._bar(a.get_money(), self.max_money, 8, "$")
+            food_bar = self._bar(a.get_inventory("food"), self.max_inventory, 4, "F")
+            wood_bar = self._bar(a.get_inventory("wood"), self.max_inventory, 4, "W")
+            health_bar = self._bar(a.get_health(), 100, 3, "H")
             lines.append(f"  {aid} [{money_bar}]  [{food_bar}] [{wood_bar}] [{health_bar}]")
 
         return "\n".join(lines)
@@ -718,12 +773,12 @@ class CompactDisplay:
             return f"Unknown agent: {agent_id}"
 
         a = world.agents[agent_id]
-        lines = [f"\n{'═'*20} AGENT {a.id} {'═'*20}"]
-        lines.append("  Skills: " + ", ".join(f"{g}={a.skills[g]}" for g in GOODS))
-        lines.append(f"  Money:  ${a.money:.2f}")
-        lines.append(f"  Food:   {a.inventory['food']:.2f}")
-        lines.append(f"  Wood:   {a.inventory['wood']:.2f}")
-        lines.append(f"  Health: {a.health:.0f}")
+        lines = [f"\n{'═'*20} AGENT {a.get_id()} {'═'*20}"]
+        lines.append("  Skills: " + ", ".join(f"{g}={a.get_skill(g)}" for g in GOODS))
+        lines.append(f"  Money:  ${a.get_money():.2f}")
+        lines.append(f"  Food:   {a.get_inventory('food'):.2f}")
+        lines.append(f"  Wood:   {a.get_inventory('wood'):.2f}")
+        lines.append(f"  Health: {a.get_health():.0f}")
         return "\n".join(lines)
 
     def render_history(self, world: World) -> str:
@@ -760,7 +815,7 @@ def repl(display: Optional[Display] = None):
     print("      food  wood")
     for aid in sorted(world.agents.keys()):
         a = world.agents[aid]
-        print(f"  {aid}   {a.skills['food']:>3.1f}   {a.skills['wood']:>3.1f}")
+        print(f"  {aid}   {a.get_skill('food'):>3.1f}   {a.get_skill('wood'):>3.1f}")
     print(current_display.render_help())
 
     while True:
