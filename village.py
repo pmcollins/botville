@@ -68,15 +68,15 @@ class DayRecord:
 class ProductionStrategy(Protocol):
     """Pluggable production decision-making"""
 
-    def choose_good(self, agent: 'Agent', prices: dict[str, float]) -> str:
+    def choose_good(self, skills: dict[str, float], prices: dict[str, float]) -> str:
         """Decide which good to produce"""
         ...
 
-    def get_effort(self, agent: 'Agent') -> float:
+    def get_effort(self, inventory: dict[str, float], health: float) -> float:
         """Decide how much effort to expend"""
         ...
 
-    def should_produce(self, agent: 'Agent', good: str) -> bool:
+    def should_produce(self, inventory: float, health: float) -> bool:
         """Decide whether to produce at all"""
         ...
 
@@ -87,17 +87,17 @@ class StandardProduction:
     def __init__(self, config: Config):
         self.config = config
 
-    def choose_good(self, agent: 'Agent', prices: dict[str, float]) -> str:
+    def choose_good(self, skills: dict[str, float], prices: dict[str, float]) -> str:
         return max(
             GOODS,
-            key=lambda g: prices.get(g, self.config.initial_price) * agent.get_skill(g)
+            key=lambda g: prices.get(g, self.config.initial_price) * skills.get(g, 0.0)
         )
 
-    def get_effort(self, agent: 'Agent') -> float:
+    def get_effort(self, inventory: dict[str, float], health: float) -> float:
         target = self.config.daily_consumption + self.config.buffer_days
-        total_shortage = sum(max(0.0, target - agent.get_inventory(g)) for g in GOODS)
+        total_shortage = sum(max(0.0, target - inventory.get(g, 0.0)) for g in GOODS)
 
-        health_ratio = agent.get_health() / self.config.initial_health
+        health_ratio = health / self.config.initial_health
         health_urgency = (1.0 - health_ratio) * self.config.max_effort if health_ratio < 1.0 else 0.0
 
         if total_shortage <= 0 and health_urgency <= 0:
@@ -107,10 +107,10 @@ class StandardProduction:
         effort = self.config.min_effort + max(shortage_effort, health_urgency)
         return min(self.config.max_effort, effort)
 
-    def should_produce(self, agent: 'Agent', good: str) -> bool:
+    def should_produce(self, inventory: float, health: float) -> bool:
         target = self.config.daily_consumption + self.config.buffer_days
-        healthy = agent.get_health() >= self.config.initial_health
-        at_surplus = agent.get_inventory(good) >= target
+        healthy = health >= self.config.initial_health
+        at_surplus = inventory >= target
         return not (at_surplus and healthy)
 
 
@@ -234,13 +234,13 @@ class Agent:
         self._ask_prices[good] = max(self._config.min_price, self._ask_prices[good] * factor)
 
     def decide_production(self, prices: dict[str, float]) -> str:
-        return self._production.choose_good(self, prices)
+        return self._production.choose_good(self._skills, prices)
 
     def get_effort(self) -> float:
-        return self._production.get_effort(self)
+        return self._production.get_effort(self._inventory, self._health)
 
     def produce(self, good: str) -> tuple[float, float]:
-        if not self._production.should_produce(self, good):
+        if not self._production.should_produce(self._inventory[good], self._health):
             return 0.0, 0.0
 
         effort = self.get_effort()
