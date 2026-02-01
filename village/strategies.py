@@ -1,0 +1,108 @@
+from typing import Protocol
+
+from .config import Config, GOODS
+
+
+class ProductionStrategy(Protocol):
+    """Pluggable production decision-making"""
+
+    def choose_good(self, skills: dict[str, float], prices: dict[str, float]) -> str:
+        """Decide which good to produce"""
+        ...
+
+    def get_effort(self, inventory: dict[str, float], health: float) -> float:
+        """Decide how much effort to expend"""
+        ...
+
+    def should_produce(self, inventory: float, health: float) -> bool:
+        """Decide whether to produce at all"""
+        ...
+
+
+class StandardProduction:
+    """Default production: maximize price*skill, effort based on shortage"""
+
+    def __init__(self, config: Config):
+        self.config = config
+
+    def choose_good(self, skills: dict[str, float], prices: dict[str, float]) -> str:
+        return max(
+            GOODS,
+            key=lambda g: prices.get(g, self.config.initial_price) * skills.get(g, 0.0)
+        )
+
+    def get_effort(self, inventory: dict[str, float], health: float) -> float:
+        target = self.config.daily_consumption + self.config.buffer_days
+        total_shortage = sum(max(0.0, target - inventory.get(g, 0.0)) for g in GOODS)
+
+        health_ratio = health / self.config.initial_health
+        health_urgency = (1.0 - health_ratio) * self.config.max_effort if health_ratio < 1.0 else 0.0
+
+        if total_shortage <= 0 and health_urgency <= 0:
+            return self.config.min_effort
+
+        shortage_effort = (total_shortage / len(GOODS)) * (self.config.max_effort - self.config.min_effort)
+        effort = self.config.min_effort + max(shortage_effort, health_urgency)
+        return min(self.config.max_effort, effort)
+
+    def should_produce(self, inventory: float, health: float) -> bool:
+        target = self.config.daily_consumption + self.config.buffer_days
+        healthy = health >= self.config.initial_health
+        at_surplus = inventory >= target
+        return not (at_surplus and healthy)
+
+
+class PricingStrategy(Protocol):
+    """Pluggable pricing behavior for agents"""
+
+    def adjust_ask_price(self, listed: float, sold: float, current_price: float) -> float:
+        """Return adjusted ask price based on sales ratio"""
+        ...
+
+    def on_sold_out(self, current_price: float) -> float:
+        """Return new price after selling out mid-day"""
+        ...
+
+    def max_buy_price(self, health: float, inventory: float, base_price: float) -> float:
+        """Return maximum price willing to pay"""
+        ...
+
+
+class StandardPricing:
+    """Default pricing strategy based on sales ratios and desperation"""
+
+    def __init__(self, config: Config):
+        self.config = config
+
+    def adjust_ask_price(self, listed: float, sold: float, current_price: float) -> float:
+        if listed > 0:
+            sold_ratio = sold / listed
+
+            if sold_ratio >= 1.0:
+                current_price *= self.config.price_adjust_up_big
+            elif sold_ratio >= 0.8:
+                current_price *= self.config.price_adjust_up_small
+            elif sold_ratio >= 0.2:
+                pass  # stable zone
+            elif sold_ratio > 0:
+                current_price *= self.config.price_adjust_down_small
+            else:
+                current_price *= self.config.price_adjust_down_big
+
+        return max(self.config.min_price, current_price)
+
+    def on_sold_out(self, current_price: float) -> float:
+        """Raise price when sold out mid-day"""
+        return max(self.config.min_price, current_price * self.config.price_adjust_up_small)
+
+    def max_buy_price(self, health: float, inventory: float, base_price: float) -> float:
+        """Desperate buyers pay more. Returns max price (1x-2x base)"""
+        health_ratio = health / self.config.initial_health
+        health_desperation = 1.0 - health_ratio
+
+        target = self.config.daily_consumption + self.config.buffer_days
+        inv_ratio = min(1.0, inventory / target)
+        inv_desperation = 1.0 - inv_ratio
+
+        multiplier = 1.0 + max(health_desperation, inv_desperation)
+        return base_price * multiplier

@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""
+Village Economy Simulation v0
+A simple economic simulation demonstrating emergent price discovery.
+"""
+
+from typing import Optional
+
+from .world import World
+from .display import Display, CompactDisplay, VerboseDisplay
+
+
+def repl(display: Optional[Display] = None):
+    world = World()
+    current_display: Display = display or CompactDisplay()
+    displays: dict[str, Display] = {"compact": CompactDisplay(), "verbose": VerboseDisplay()}
+
+    print("\n" + "═"*50)
+    print("VILLAGE ECONOMY SIMULATION v0")
+    print("═"*50)
+    print("\nAgents:")
+    print("      food  wood")
+    for aid in sorted(world.agents.keys()):
+        a = world.agents[aid]
+        print(f"  {aid}   {a.get_skill('food'):>3.1f}   {a.get_skill('wood'):>3.1f}")
+    print(current_display.render_help())
+
+    while True:
+        try:
+            cmd = input("\n> ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\nGoodbye!")
+            break
+
+        if not cmd:
+            cmd = "s"
+
+        parts = cmd.split()
+        action = parts[0]
+
+        if action == "?":
+            print(current_display.render_help())
+            continue
+
+        if action in ("quit", "q"):
+            print("Goodbye!")
+            break
+
+        elif action == "s":
+            n = 1
+            if len(parts) >= 2:
+                try:
+                    n = int(parts[1])
+                except ValueError:
+                    print("Invalid number")
+                    continue
+
+            for _ in range(n):
+                record = world.step()
+                print(current_display.render_day(record, world))
+
+        elif action == "status":
+            print(current_display.render_status(world))
+
+        elif action == "agent":
+            if len(parts) < 2:
+                print("Usage: agent X")
+                continue
+            print(current_display.render_agent(world, parts[1].upper()))
+
+        elif action == "history":
+            print(current_display.render_history(world))
+
+        elif action == "v":
+            current_display = displays["verbose"]
+            print("Switched to verbose display")
+
+        elif action == "c":
+            current_display = displays["compact"]
+            print("Switched to compact display")
+
+        else:
+            print(f"Unknown command: {cmd}")
+
+
+if __name__ == "__main__":
+    repl()
