@@ -65,6 +65,55 @@ class DayRecord:
     rounds: int = 1  # trading rounds
 
 
+class ProductionStrategy(Protocol):
+    """Pluggable production decision-making"""
+
+    def choose_good(self, agent: 'Agent', prices: dict[str, float]) -> str:
+        """Decide which good to produce"""
+        ...
+
+    def get_effort(self, agent: 'Agent') -> float:
+        """Decide how much effort to expend"""
+        ...
+
+    def should_produce(self, agent: 'Agent', good: str) -> bool:
+        """Decide whether to produce at all"""
+        ...
+
+
+class StandardProduction:
+    """Default production: maximize price*skill, effort based on shortage"""
+
+    def __init__(self, config: Config):
+        self.config = config
+
+    def choose_good(self, agent: 'Agent', prices: dict[str, float]) -> str:
+        return max(
+            GOODS,
+            key=lambda g: prices.get(g, self.config.initial_price) * agent.skills.get(g, 0)
+        )
+
+    def get_effort(self, agent: 'Agent') -> float:
+        target = self.config.daily_consumption + self.config.buffer_days
+        total_shortage = sum(max(0, target - agent.inventory[g]) for g in GOODS)
+
+        health_ratio = agent.health / self.config.initial_health
+        health_urgency = (1.0 - health_ratio) * self.config.max_effort if health_ratio < 1.0 else 0.0
+
+        if total_shortage <= 0 and health_urgency <= 0:
+            return self.config.min_effort
+
+        shortage_effort = (total_shortage / len(GOODS)) * (self.config.max_effort - self.config.min_effort)
+        effort = self.config.min_effort + max(shortage_effort, health_urgency)
+        return min(self.config.max_effort, effort)
+
+    def should_produce(self, agent: 'Agent', good: str) -> bool:
+        target = self.config.daily_consumption + self.config.buffer_days
+        healthy = agent.health >= self.config.initial_health
+        at_surplus = agent.inventory[good] >= target
+        return not (at_surplus and healthy)
+
+
 class PricingStrategy(Protocol):
     """Pluggable pricing behavior for agents"""
 
@@ -84,33 +133,36 @@ class PricingStrategy(Protocol):
 class StandardPricing:
     """Default pricing strategy based on sales ratios and desperation"""
 
+    def __init__(self, config: Config):
+        self.config = config
+
     def adjust_ask_price(self, agent: 'Agent', good: str) -> None:
         if agent.listed[good] > 0:
             sold_ratio = agent.sold[good] / agent.listed[good]
 
             if sold_ratio >= 1.0:
-                agent.ask_prices[good] *= CONFIG.price_adjust_up_big
+                agent.ask_prices[good] *= self.config.price_adjust_up_big
             elif sold_ratio >= 0.8:
-                agent.ask_prices[good] *= CONFIG.price_adjust_up_small
+                agent.ask_prices[good] *= self.config.price_adjust_up_small
             elif sold_ratio >= 0.2:
                 pass  # stable zone
             elif sold_ratio > 0:
-                agent.ask_prices[good] *= CONFIG.price_adjust_down_small
+                agent.ask_prices[good] *= self.config.price_adjust_down_small
             else:
-                agent.ask_prices[good] *= CONFIG.price_adjust_down_big
+                agent.ask_prices[good] *= self.config.price_adjust_down_big
 
-            agent.ask_prices[good] = max(CONFIG.min_price, agent.ask_prices[good])
+            agent.ask_prices[good] = max(self.config.min_price, agent.ask_prices[good])
 
     def on_sold_out(self, agent: 'Agent', good: str) -> None:
         """Raise price when sold out mid-day"""
-        agent.ask_prices[good] *= CONFIG.price_adjust_up_small
+        agent.ask_prices[good] *= self.config.price_adjust_up_small
 
     def max_buy_price(self, agent: 'Agent', good: str, base_price: float) -> float:
         """Desperate buyers pay more. Returns max price (1x-2x base)"""
-        health_ratio = agent.health / CONFIG.initial_health
+        health_ratio = agent.health / self.config.initial_health
         health_desperation = 1.0 - health_ratio
 
-        target = CONFIG.daily_consumption + CONFIG.buffer_days
+        target = self.config.daily_consumption + self.config.buffer_days
         inv_ratio = min(1.0, agent.inventory[good] / target)
         inv_desperation = 1.0 - inv_ratio
 
@@ -119,52 +171,30 @@ class StandardPricing:
 
 
 class Agent:
-    def __init__(self, agent_id: str, skills: dict[str, float],
+    def __init__(self, agent_id: str, skills: dict[str, float], config: Config,
+                 production_strategy: ProductionStrategy = None,
                  pricing_strategy: PricingStrategy = None):
         self.id = agent_id
         self.skills = skills
-        self.pricing = pricing_strategy or StandardPricing()
+        self.config = config
+        self.production = production_strategy or StandardProduction(config)
+        self.pricing = pricing_strategy or StandardPricing(config)
 
-        self.money = CONFIG.initial_money
-        self.inventory = {g: CONFIG.initial_inventory for g in GOODS}
-        self.health = CONFIG.initial_health
-        self.ask_prices = {g: CONFIG.initial_price for g in GOODS}
+        self.money = config.initial_money
+        self.inventory = {g: config.initial_inventory for g in GOODS}
+        self.health = config.initial_health
+        self.ask_prices = {g: config.initial_price for g in GOODS}
         self.listed = {g: 0.0 for g in GOODS}
         self.sold = {g: 0.0 for g in GOODS}
 
     def decide_production(self, prices: dict[str, float]) -> str:
-        best_good = max(
-            GOODS,
-            key=lambda g: prices.get(g, CONFIG.initial_price) * self.skills.get(g, 0)
-        )
-        return best_good
+        return self.production.choose_good(self, prices)
 
     def get_effort(self) -> float:
-        target = CONFIG.daily_consumption + CONFIG.buffer_days
-        total_shortage = 0.0
-        for g in GOODS:
-            total_shortage += max(0, target - self.inventory[g])
-
-        # Work harder when health is at risk
-        health_ratio = self.health / CONFIG.initial_health
-        if health_ratio < 1.0:
-            # Low health = work at max effort
-            health_urgency = (1.0 - health_ratio) * CONFIG.max_effort
-        else:
-            health_urgency = 0.0
-
-        if total_shortage <= 0 and health_urgency <= 0:
-            return CONFIG.min_effort
-
-        shortage_effort = (total_shortage / len(GOODS)) * (CONFIG.max_effort - CONFIG.min_effort)
-        effort = CONFIG.min_effort + max(shortage_effort, health_urgency)
-        return min(CONFIG.max_effort, effort)
+        return self.production.get_effort(self)
 
     def produce(self, good: str) -> tuple[float, float]:
-        # Don't produce if at surplus AND healthy
-        target = CONFIG.daily_consumption + CONFIG.buffer_days
-        healthy = self.health >= CONFIG.initial_health
-        if self.inventory[good] >= target and healthy:
+        if not self.production.should_produce(self, good):
             return 0.0, 0.0
 
         effort = self.get_effort()
@@ -174,7 +204,7 @@ class Agent:
 
     def create_offers(self) -> list[Offer]:
         offers = []
-        reserve = CONFIG.daily_consumption + CONFIG.buffer_days
+        reserve = self.config.daily_consumption + self.config.buffer_days
 
         for good in GOODS:
             sellable = self.inventory[good] - reserve
@@ -193,7 +223,7 @@ class Agent:
         return offers
 
     def calculate_need(self, good: str) -> float:
-        target = CONFIG.daily_consumption + CONFIG.buffer_days
+        target = self.config.daily_consumption + self.config.buffer_days
         need = target - self.inventory[good]
         return max(0, need)
 
@@ -208,19 +238,19 @@ class Agent:
     def _consume_goods(self) -> dict[str, float]:
         unmet = {}
         for good in GOODS:
-            if self.inventory[good] >= CONFIG.daily_consumption:
-                self.inventory[good] -= CONFIG.daily_consumption
+            if self.inventory[good] >= self.config.daily_consumption:
+                self.inventory[good] -= self.config.daily_consumption
                 unmet[good] = 0.0
             else:
-                unmet[good] = CONFIG.daily_consumption - self.inventory[good]
+                unmet[good] = self.config.daily_consumption - self.inventory[good]
                 self.inventory[good] = 0.0
-                self.health -= CONFIG.health_penalty
+                self.health -= self.config.health_penalty
         return unmet
 
     def _update_health(self, unmet: dict[str, float]):
         all_needs_met = all(unmet[g] == 0 for g in GOODS)
         if all_needs_met:
-            self.health = min(CONFIG.initial_health, self.health + CONFIG.health_recovery)
+            self.health = min(self.config.initial_health, self.health + self.config.health_recovery)
         self.health = max(0.0, self.health)
 
     def adjust_prices(self):
@@ -237,7 +267,7 @@ class Agent:
 
     def create_offer_for(self, good: str) -> Optional[Offer]:
         """Create a new offer for sellable inventory"""
-        reserve = CONFIG.daily_consumption + CONFIG.buffer_days
+        reserve = self.config.daily_consumption + self.config.buffer_days
         sellable = self.inventory[good] - reserve
         if sellable > 0:
             return Offer(
@@ -250,7 +280,8 @@ class Agent:
 
 
 class Market:
-    def __init__(self):
+    def __init__(self, config: Config):
+        self.config = config
         self.offers: list[Offer] = []
         self.transactions: list[Transaction] = []
         self.rounds: int = 0
@@ -317,7 +348,7 @@ class Market:
     def _try_execute_transaction(self, buyer_id: str, buyer: Agent, good: str,
                                   need: float, offer: Offer, agents: dict[str, Agent]) -> float:
         buy_qty = self._calculate_buy_quantity(buyer, good, need, offer)
-        if buy_qty >= CONFIG.min_trade:
+        if buy_qty >= self.config.min_trade:
             self._execute_transaction(buyer_id, buyer, good, buy_qty, offer, agents)
             need -= buy_qty
         return need
@@ -365,30 +396,43 @@ class Market:
         return prices
 
 
-class World:
-    def __init__(self):
-        self.day = 0
-        self.agents = self._create_agents()
-        self.market = Market()
-        self.history: list[DayRecord] = []
-        self.last_prices = {g: CONFIG.initial_price for g in GOODS}
+class AgentFactory:
+    """Creates agents with configurable skills and strategies"""
 
-    def _create_agents(self, population: int = 12) -> dict[str, Agent]:
-        # Skill templates: food specialists, generalists, wood specialists
-        templates = [
-            {"food": 1.5, "wood": 0.4},  # food specialist
-            {"food": 1.5, "wood": 0.5},  # food specialist
-            {"food": 1.5, "wood": 1.5},  # generalist
-            {"food": 1.5, "wood": 1.5},  # generalist
-            {"food": 0.5, "wood": 1.5},  # wood specialist
-            {"food": 0.4, "wood": 1.5},  # wood specialist
-        ]
+    SKILL_TEMPLATES = [
+        {"food": 1.5, "wood": 0.4},  # food specialist
+        {"food": 1.5, "wood": 0.5},  # food specialist
+        {"food": 1.5, "wood": 1.5},  # generalist
+        {"food": 1.5, "wood": 1.5},  # generalist
+        {"food": 0.5, "wood": 1.5},  # wood specialist
+        {"food": 0.4, "wood": 1.5},  # wood specialist
+    ]
+
+    def __init__(self, config: Config):
+        self.config = config
+
+    def create_agents(self, population: int = 12) -> dict[str, Agent]:
         agents = {}
         for i in range(population):
-            skills = templates[i % len(templates)]
+            skills = self.SKILL_TEMPLATES[i % len(self.SKILL_TEMPLATES)]
             agent_id = f"{chr(ord('A') + (i % 26))}{i // 26 if i >= 26 else ''}".strip()
-            agents[agent_id] = Agent(agent_id, dict(skills))
+            agents[agent_id] = self.create_agent(agent_id, dict(skills))
         return agents
+
+    def create_agent(self, agent_id: str, skills: dict[str, float]) -> Agent:
+        return Agent(agent_id, skills, self.config)
+
+
+class World:
+    def __init__(self, config: Config = None, agent_factory: AgentFactory = None,
+                 market: Market = None):
+        self.config = config or CONFIG
+        self.factory = agent_factory or AgentFactory(self.config)
+        self.day = 0
+        self.agents = self.factory.create_agents()
+        self.market = market or Market(self.config)
+        self.history: list[DayRecord] = []
+        self.last_prices = {g: self.config.initial_price for g in GOODS}
 
     def step(self) -> DayRecord:
         self.day += 1
@@ -437,7 +481,7 @@ class World:
                 )
                 if total_unmet > 0:
                     # Scarcity - raise price
-                    self.last_prices[good] *= CONFIG.price_adjust_up_big
+                    self.last_prices[good] *= self.config.price_adjust_up_big
 
     def _record_day(self, production: dict, transactions: list, unmet_needs: dict) -> DayRecord:
         record = DayRecord(
@@ -633,7 +677,7 @@ class CompactDisplay:
             health_bar = self._bar(a.health, 100, 3, "H")
 
             _, _, effort = record.production[aid]
-            effort_bar = self._bar(effort, CONFIG.max_effort, 4, "E")
+            effort_bar = self._bar(effort, world.config.max_effort, 4, "E")
 
             activity = self._agent_activity(aid, record)
 
