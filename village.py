@@ -670,11 +670,11 @@ class CompactDisplay:
         self.max_inventory = max_inventory
         self.prev_prices: dict[str, float] = {}
 
-    def _bar(self, value: float, max_val: float, width: int, char: str = "#") -> str:
+    def _bar(self, value: float, max_val: float, width: int, char: str = "█") -> str:
         filled = int((value / max_val) * width) if max_val > 0 else 0
         filled = min(filled, width)
         empty = width - filled
-        return char * filled + "." * empty
+        return char * filled + "░" * empty
 
     def _price_direction(self, good: str, current: float) -> str:
         prev = self.prev_prices.get(good)
@@ -727,13 +727,13 @@ class CompactDisplay:
 
         for aid in sorted(world.agents.keys()):
             a = world.agents[aid]
-            money_bar = self._bar(a.get_money(), self.max_money, 8, "$")
-            food_bar = self._bar(a.get_inventory("food"), self.max_inventory, 4, "F")
-            wood_bar = self._bar(a.get_inventory("wood"), self.max_inventory, 4, "W")
-            health_bar = self._bar(a.get_health(), 100, 3, "H")
+            money_bar = self._bar(a.get_money(), self.max_money, 8, "●")
+            food_bar = self._bar(a.get_inventory("food"), self.max_inventory, 4, "●")
+            wood_bar = self._bar(a.get_inventory("wood"), self.max_inventory, 4, "●")
+            health_bar = self._bar(a.get_health(), 100, 3, "♥")
 
             _, _, effort = record.production[aid]
-            effort_bar = self._bar(effort, world.config.max_effort, 4, "E")
+            effort_bar = self._bar(effort, world.config.max_effort, 4, "●")
 
             activity = self._agent_activity(aid, record)
 
@@ -759,10 +759,10 @@ class CompactDisplay:
         lines.append("        $        food   wood   hp")
         for aid in sorted(world.agents.keys()):
             a = world.agents[aid]
-            money_bar = self._bar(a.get_money(), self.max_money, 8, "$")
-            food_bar = self._bar(a.get_inventory("food"), self.max_inventory, 4, "F")
-            wood_bar = self._bar(a.get_inventory("wood"), self.max_inventory, 4, "W")
-            health_bar = self._bar(a.get_health(), 100, 3, "H")
+            money_bar = self._bar(a.get_money(), self.max_money, 8, "●")
+            food_bar = self._bar(a.get_inventory("food"), self.max_inventory, 4, "●")
+            wood_bar = self._bar(a.get_inventory("wood"), self.max_inventory, 4, "●")
+            health_bar = self._bar(a.get_health(), 100, 3, "♥")
             lines.append(f"  {aid} [{money_bar}]  [{food_bar}] [{wood_bar}] [{health_bar}]")
 
         return "\n".join(lines)
