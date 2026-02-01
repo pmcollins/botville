@@ -95,7 +95,7 @@ class StandardProduction:
 
     def get_effort(self, agent: 'Agent') -> float:
         target = self.config.daily_consumption + self.config.buffer_days
-        total_shortage = sum(max(0, target - agent.inventory[g]) for g in GOODS)
+        total_shortage = sum(max(0.0, target - agent.inventory[g]) for g in GOODS)
 
         health_ratio = agent.health / self.config.initial_health
         health_urgency = (1.0 - health_ratio) * self.config.max_effort if health_ratio < 1.0 else 0.0
@@ -225,7 +225,7 @@ class Agent:
     def calculate_need(self, good: str) -> float:
         target = self.config.daily_consumption + self.config.buffer_days
         need = target - self.inventory[good]
-        return max(0, need)
+        return max(0.0, need)
 
     def buy_priority(self) -> list[str]:
         return sorted(GOODS, key=lambda g: self.inventory[g])
@@ -363,7 +363,7 @@ class Market:
         price = buyer.max_buy_price(good, offer.price)
         total = qty * price
 
-        buyer.money = max(0, buyer.money - total)
+        buyer.money = max(0.0, buyer.money - total)
         buyer.inventory[good] += qty
 
         seller = agents[offer.seller_id]
