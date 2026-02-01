@@ -117,16 +117,16 @@ class StandardProduction:
 class PricingStrategy(Protocol):
     """Pluggable pricing behavior for agents"""
 
-    def adjust_ask_price(self, agent: 'Agent', good: str) -> None:
-        """Adjust ask price at end of day based on sales"""
+    def adjust_ask_price(self, listed: float, sold: float, current_price: float) -> float:
+        """Return adjusted ask price based on sales ratio"""
         ...
 
-    def on_sold_out(self, agent: 'Agent', good: str) -> None:
-        """React to selling out of a good during the day"""
+    def on_sold_out(self, current_price: float) -> float:
+        """Return new price after selling out mid-day"""
         ...
 
-    def max_buy_price(self, agent: 'Agent', good: str, base_price: float) -> float:
-        """Return maximum price willing to pay for a good"""
+    def max_buy_price(self, health: float, inventory: float, base_price: float) -> float:
+        """Return maximum price willing to pay"""
         ...
 
 
@@ -136,33 +136,34 @@ class StandardPricing:
     def __init__(self, config: Config):
         self.config = config
 
-    def adjust_ask_price(self, agent: 'Agent', good: str) -> None:
-        listed = agent.get_listed(good)
+    def adjust_ask_price(self, listed: float, sold: float, current_price: float) -> float:
         if listed > 0:
-            sold_ratio = agent.get_sold(good) / listed
+            sold_ratio = sold / listed
 
             if sold_ratio >= 1.0:
-                agent.multiply_ask_price(good, self.config.price_adjust_up_big)
+                current_price *= self.config.price_adjust_up_big
             elif sold_ratio >= 0.8:
-                agent.multiply_ask_price(good, self.config.price_adjust_up_small)
+                current_price *= self.config.price_adjust_up_small
             elif sold_ratio >= 0.2:
                 pass  # stable zone
             elif sold_ratio > 0:
-                agent.multiply_ask_price(good, self.config.price_adjust_down_small)
+                current_price *= self.config.price_adjust_down_small
             else:
-                agent.multiply_ask_price(good, self.config.price_adjust_down_big)
+                current_price *= self.config.price_adjust_down_big
 
-    def on_sold_out(self, agent: 'Agent', good: str) -> None:
+        return max(self.config.min_price, current_price)
+
+    def on_sold_out(self, current_price: float) -> float:
         """Raise price when sold out mid-day"""
-        agent.multiply_ask_price(good, self.config.price_adjust_up_small)
+        return max(self.config.min_price, current_price * self.config.price_adjust_up_small)
 
-    def max_buy_price(self, agent: 'Agent', good: str, base_price: float) -> float:
+    def max_buy_price(self, health: float, inventory: float, base_price: float) -> float:
         """Desperate buyers pay more. Returns max price (1x-2x base)"""
-        health_ratio = agent.get_health() / self.config.initial_health
+        health_ratio = health / self.config.initial_health
         health_desperation = 1.0 - health_ratio
 
         target = self.config.daily_consumption + self.config.buffer_days
-        inv_ratio = min(1.0, agent.get_inventory(good) / target)
+        inv_ratio = min(1.0, inventory / target)
         inv_desperation = 1.0 - inv_ratio
 
         multiplier = 1.0 + max(health_desperation, inv_desperation)
@@ -226,12 +227,6 @@ class Agent:
 
     def record_sale(self, good: str, quantity: float) -> None:
         self._sold[good] = self._sold.get(good, 0.0) + quantity
-
-    def set_ask_price(self, good: str, price: float) -> None:
-        self._ask_prices[good] = max(self._config.min_price, price)
-
-    def multiply_ask_price(self, good: str, factor: float) -> None:
-        self._ask_prices[good] = max(self._config.min_price, self._ask_prices[good] * factor)
 
     def decide_production(self, prices: dict[str, float]) -> str:
         return self._production.choose_good(self._skills, prices)
@@ -301,15 +296,19 @@ class Agent:
 
     def adjust_prices(self):
         for good in GOODS:
-            self._pricing.adjust_ask_price(self, good)
+            new_price = self._pricing.adjust_ask_price(
+                self._listed[good], self._sold[good], self._ask_prices[good]
+            )
+            self._ask_prices[good] = new_price
 
     def on_sold_out(self, good: str):
         """Called when agent sells out of a good mid-day"""
-        self._pricing.on_sold_out(self, good)
+        new_price = self._pricing.on_sold_out(self._ask_prices[good])
+        self._ask_prices[good] = new_price
 
     def max_buy_price(self, good: str, base_price: float) -> float:
         """Return maximum price willing to pay for a good"""
-        return self._pricing.max_buy_price(self, good, base_price)
+        return self._pricing.max_buy_price(self._health, self._inventory[good], base_price)
 
     def create_offer_for(self, good: str) -> Optional[Offer]:
         """Create a new offer for sellable inventory"""
