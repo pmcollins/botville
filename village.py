@@ -172,8 +172,8 @@ class StandardPricing:
 
 class Agent:
     def __init__(self, agent_id: str, skills: dict[str, float], config: Config,
-                 production_strategy: ProductionStrategy = None,
-                 pricing_strategy: PricingStrategy = None):
+                 production_strategy: Optional[ProductionStrategy] = None,
+                 pricing_strategy: Optional[PricingStrategy] = None):
         self.id = agent_id
         self.skills = skills
         self.config = config
@@ -424,8 +424,9 @@ class AgentFactory:
 
 
 class World:
-    def __init__(self, config: Config = None, agent_factory: AgentFactory = None,
-                 market: Market = None):
+    def __init__(self, config: Optional[Config] = None,
+                 agent_factory: Optional[AgentFactory] = None,
+                 market: Optional[Market] = None):
         self.config = config or CONFIG
         self.factory = agent_factory or AgentFactory(self.config)
         self.day = 0
@@ -472,8 +473,9 @@ class World:
     def _update_market_prices(self, unmet_needs: dict):
         avg_prices = self.market.get_avg_prices()
         for good in GOODS:
-            if avg_prices.get(good) is not None:
-                self.last_prices[good] = avg_prices[good]
+            price = avg_prices.get(good)
+            if price is not None:
+                self.last_prices[good] = price
             else:
                 # No transactions - check if there was unmet demand
                 total_unmet = sum(
@@ -746,10 +748,10 @@ Commands:
   q             - exit"""
 
 
-def repl(display: Display = None):
+def repl(display: Optional[Display] = None):
     world = World()
-    display = display or CompactDisplay()
-    displays = {"compact": CompactDisplay(), "verbose": VerboseDisplay()}
+    current_display: Display = display or CompactDisplay()
+    displays: dict[str, Display] = {"compact": CompactDisplay(), "verbose": VerboseDisplay()}
 
     print("\n" + "═"*50)
     print("VILLAGE ECONOMY SIMULATION v0")
@@ -759,7 +761,7 @@ def repl(display: Display = None):
     for aid in sorted(world.agents.keys()):
         a = world.agents[aid]
         print(f"  {aid}   {a.skills['food']:>3.1f}   {a.skills['wood']:>3.1f}")
-    print(display.render_help())
+    print(current_display.render_help())
 
     while True:
         try:
@@ -775,7 +777,7 @@ def repl(display: Display = None):
         action = parts[0]
 
         if action == "?":
-            print(display.render_help())
+            print(current_display.render_help())
             continue
 
         if action in ("quit", "q"):
@@ -793,26 +795,26 @@ def repl(display: Display = None):
 
             for _ in range(n):
                 record = world.step()
-                print(display.render_day(record, world))
+                print(current_display.render_day(record, world))
 
         elif action == "status":
-            print(display.render_status(world))
+            print(current_display.render_status(world))
 
         elif action == "agent":
             if len(parts) < 2:
                 print("Usage: agent X")
                 continue
-            print(display.render_agent(world, parts[1].upper()))
+            print(current_display.render_agent(world, parts[1].upper()))
 
         elif action == "history":
-            print(display.render_history(world))
+            print(current_display.render_history(world))
 
         elif action == "v":
-            display = displays["verbose"]
+            current_display = displays["verbose"]
             print("Switched to verbose display")
 
         elif action == "c":
-            display = displays["compact"]
+            current_display = displays["compact"]
             print("Switched to compact display")
 
         else:
