@@ -117,6 +117,7 @@ class Market:
 
         seller = agents[offer.seller_id]
         seller.add_money(total)
+        seller.add_inventory(good, -qty)  # seller loses goods
         seller.record_sale(good, qty)
 
         offer.quantity -= qty

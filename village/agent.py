@@ -58,7 +58,10 @@ class Agent:
         self._money = max(0.0, self._money - amount)
 
     def add_inventory(self, good: str, amount: float) -> None:
-        self._inventory[good] = self._inventory.get(good, 0.0) + amount
+        new_value = self._inventory.get(good, 0.0) + amount
+        if new_value < 0:
+            raise ValueError(f"Inventory for {good} would go negative: {new_value}")
+        self._inventory[good] = new_value
 
     def record_sale(self, good: str, quantity: float) -> None:
         self._sold[good] = self._sold.get(good, 0.0) + quantity

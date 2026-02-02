@@ -309,33 +309,88 @@ class CompactDisplay:
         a = world.agents[agent_id]
         lines = [f"  ┌─ {agent_id} ───────────────────────────────"]
 
-        # Production
-        good, amount, effort = record.production[agent_id]
-        if amount > 0:
-            lines.append(f"  │ Produced: {amount:.1f} {good} (effort {effort:.1f})")
+        # Calculate intermediate states by working backwards from final state
+        final_money = a.get_money()
+        final_inv = {g: a.get_inventory(g) for g in GOODS}
+
+        # Get production info
+        prod_good, prod_amount, effort = record.production[agent_id]
+
+        # Get trade effects
+        bought = {g: 0.0 for g in GOODS}
+        sold = {g: 0.0 for g in GOODS}
+        money_spent = 0.0
+        money_earned = 0.0
+        buys = []
+        sells = []
+        for t in record.transactions:
+            if t.buyer_id == agent_id:
+                bought[t.good] += t.quantity
+                money_spent += t.total
+                buys.append((t.good, t.quantity, t.price, t.seller_id))
+            if t.seller_id == agent_id:
+                sold[t.good] += t.quantity
+                money_earned += t.total
+                sells.append((t.good, t.quantity, t.price, t.buyer_id))
+
+        # Get consumption (1.0 per good, or less if unmet)
+        consumed = {}
+        for g in GOODS:
+            if agent_id in record.unmet_needs and record.unmet_needs[agent_id].get(g, 0) > 0:
+                # Partially consumed (had less than daily_consumption)
+                consumed[g] = world.config.daily_consumption - record.unmet_needs[agent_id][g]
+            else:
+                consumed[g] = world.config.daily_consumption
+
+        # Reconstruct states (working backwards)
+        # final = start + production + bought - sold - consumed
+        # start = final - production - bought + sold + consumed
+        start_inv = {
+            g: final_inv[g] - (prod_amount if g == prod_good else 0) - bought[g] + sold[g] + consumed[g]
+            for g in GOODS
+        }
+        start_money = final_money + money_spent - money_earned
+
+        after_prod_inv = {
+            g: start_inv[g] + (prod_amount if g == prod_good else 0)
+            for g in GOODS
+        }
+
+        after_trade_inv = {
+            g: after_prod_inv[g] + bought[g] - sold[g]
+            for g in GOODS
+        }
+        after_trade_money = start_money - money_spent + money_earned
+
+        # 1. Beginning of day
+        lines.append(f"  │ START   ${start_money:>5.1f}  f:{start_inv['food']:>4.1f}  w:{start_inv['wood']:>4.1f}")
+
+        # 2. Production
+        if prod_amount > 0:
+            lines.append(f"  │ PRODUCE +{prod_amount:.1f} {prod_good} (effort {effort:.1f})")
         else:
-            lines.append(f"  │ Resting")
+            lines.append(f"  │ PRODUCE (resting)")
+        lines.append(f"  │         ${start_money:>5.1f}  f:{after_prod_inv['food']:>4.1f}  w:{after_prod_inv['wood']:>4.1f}")
 
-        # Trades
-        buys = [(t.good, t.quantity, t.price, t.seller_id) for t in record.transactions if t.buyer_id == agent_id]
-        sells = [(t.good, t.quantity, t.price, t.buyer_id) for t in record.transactions if t.seller_id == agent_id]
-
+        # 3. Trades
         if sells or buys:
-            trade_parts = []
+            lines.append(f"  │ TRADE")
             for good, qty, price, buyer in sells:
-                trade_parts.append(f"-{qty:.0f}{good[0]}→{buyer}@${price:.1f}")
+                lines.append(f"  │         -{qty:.1f}{good[0]} → {buyer} @ ${price:.1f} = +${qty*price:.1f}")
             for good, qty, price, seller in buys:
-                trade_parts.append(f"+{qty:.0f}{good[0]}←{seller}@${price:.1f}")
-            lines.append(f"  │ Trades: {' '.join(trade_parts)}")
+                lines.append(f"  │         +{qty:.1f}{good[0]} ← {seller} @ ${price:.1f} = -${qty*price:.1f}")
+            lines.append(f"  │         ${after_trade_money:>5.1f}  f:{after_trade_inv['food']:>4.1f}  w:{after_trade_inv['wood']:>4.1f}")
+        else:
+            lines.append(f"  │ TRADE   (none)")
 
-        # Unmet needs
+        # 4. Consumption & final state
+        lines.append(f"  │ CONSUME -{consumed['food']:.1f}f -{consumed['wood']:.1f}w")
         if agent_id in record.unmet_needs:
             unmet = record.unmet_needs[agent_id]
             needs = ", ".join(f"!{g[0]}" for g, v in unmet.items() if v > 0)
-            lines.append(f"  │ Unmet: {needs}")
-
-        # End state
-        lines.append(f"  └ ${a.get_money():.1f}  f:{a.get_inventory('food'):.1f} w:{a.get_inventory('wood'):.1f}  hp:{a.get_health():.0f}  ask:f${a.get_ask_price('food'):.1f}/w${a.get_ask_price('wood'):.1f}")
+            if needs:
+                lines.append(f"  │         UNMET: {needs}")
+        lines.append(f"  └ END     ${final_money:>5.1f}  f:{final_inv['food']:>4.1f}  w:{final_inv['wood']:>4.1f}  hp:{a.get_health():.0f}")
 
         return "\n".join(lines)
 
