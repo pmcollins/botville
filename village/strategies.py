@@ -49,8 +49,18 @@ class StandardProduction:
         target_per_good = self.config.daily_consumption + self.config.buffer_days
         total_target = target_per_good * len(GOODS)
         total_inventory = sum(inventory.get(g, 0.0) for g in GOODS)
-        # Stop producing when total inventory exceeds target
-        return total_inventory < total_target
+
+        # Rest if all goods are satisfied
+        all_satisfied = all(inventory.get(g, 0.0) >= target_per_good for g in GOODS)
+        if all_satisfied:
+            return False
+
+        # Rest if total inventory is high - wait for trade to rebalance
+        # This prevents overproduction when market is flooded
+        if total_inventory >= total_target:
+            return False
+
+        return True
 
 
 class PricingStrategy(Protocol):
