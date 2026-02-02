@@ -14,6 +14,7 @@ def repl(display: Optional[Display] = None):
     world = World()
     current_display: Display = display or CompactDisplay()
     displays: dict[str, Display] = {"compact": CompactDisplay(), "verbose": VerboseDisplay()}
+    followed_agent: Optional[str] = None
 
     print("\n" + "═"*50)
     print("VILLAGE ECONOMY SIMULATION v0")
@@ -58,6 +59,8 @@ def repl(display: Optional[Display] = None):
             for _ in range(n):
                 record = world.step()
                 print(current_display.render_day(record, world))
+                if followed_agent:
+                    print(current_display.render_agent_day(record, world, followed_agent))
 
         elif action == "status":
             print(current_display.render_status(world))
@@ -70,6 +73,18 @@ def repl(display: Optional[Display] = None):
 
         elif action == "history":
             print(current_display.render_history(world))
+
+        elif action == "follow":
+            if len(parts) < 2:
+                followed_agent = None
+                print("Stopped following")
+            else:
+                agent_id = parts[1].upper()
+                if agent_id in world.agents:
+                    followed_agent = agent_id
+                    print(f"Following agent {agent_id}")
+                else:
+                    print(f"Unknown agent: {agent_id}")
 
         elif action == "v":
             current_display = displays["verbose"]
