@@ -70,7 +70,7 @@ class Agent:
         return self._production.get_effort(self._inventory, self._health)
 
     def produce(self, good: str) -> tuple[float, float]:
-        if not self._production.should_produce(self._inventory[good], self._health):
+        if not self._production.should_produce(self._inventory, self._health):
             return 0.0, 0.0
 
         effort = self.get_effort()

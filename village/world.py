@@ -10,12 +10,21 @@ class AgentFactory:
     """Creates agents with configurable skills and strategies"""
 
     SKILL_TEMPLATES = [
-        {"food": 1.5, "wood": 0.4},  # food specialist
-        {"food": 1.5, "wood": 0.5},  # food specialist
-        {"food": 1.5, "wood": 1.5},  # generalist
-        {"food": 1.5, "wood": 1.5},  # generalist
-        {"food": 0.5, "wood": 1.5},  # wood specialist
-        {"food": 0.4, "wood": 1.5},  # wood specialist
+        # Food specialists (high food, low wood)
+        {"food": 1.5, "wood": 0.3},
+        {"food": 1.5, "wood": 0.4},
+        {"food": 1.5, "wood": 0.5},
+        {"food": 1.5, "wood": 0.6},
+        # Generalists (balanced, but varied to avoid herd behavior)
+        {"food": 1.3, "wood": 1.5},  # slight wood lean
+        {"food": 1.4, "wood": 1.4},  # balanced
+        {"food": 1.5, "wood": 1.4},  # slight food lean
+        {"food": 1.6, "wood": 1.3},  # food lean
+        # Wood specialists (high wood, low food)
+        {"food": 0.6, "wood": 1.5},
+        {"food": 0.5, "wood": 1.5},
+        {"food": 0.4, "wood": 1.5},
+        {"food": 0.3, "wood": 1.5},
     ]
 
     def __init__(self, config: Config):
@@ -44,6 +53,19 @@ class World:
         self.market = market or Market(self.config)
         self.history: list[DayRecord] = []
         self.last_prices = {g: self.config.initial_price for g in GOODS}
+        self._price_history: dict[str, list[float]] = {g: [] for g in GOODS}
+
+    def get_signal_prices(self) -> dict[str, float]:
+        """Return moving average prices for production decisions."""
+        signal = {}
+        for good in GOODS:
+            history = self._price_history[good]
+            if not history:
+                signal[good] = self.config.initial_price
+            else:
+                window = history[-self.config.price_ma_window:]
+                signal[good] = sum(window) / len(window)
+        return signal
 
     def step(self) -> DayRecord:
         self.day += 1
@@ -56,8 +78,9 @@ class World:
 
     def _run_production(self) -> dict:
         production = {}
+        signal_prices = self.get_signal_prices()
         for agent in self.agents.values():
-            good = agent.decide_production(self.last_prices)
+            good = agent.decide_production(signal_prices)
             amount, effort = agent.produce(good)
             production[agent.get_id()] = (good, amount, effort)
         return production
@@ -94,8 +117,20 @@ class World:
                 if total_unmet > 0:
                     # Scarcity - raise price
                     self.last_prices[good] *= self.config.price_adjust_up_big
+            # Track price history for moving average
+            self._price_history[good].append(self.last_prices[good])
 
     def _record_day(self, production: dict, transactions: list, unmet_needs: dict) -> DayRecord:
+        # Calculate diagnostics
+        total_money = sum(a.get_money() for a in self.agents.values())
+        total_inventory = {
+            g: sum(a.get_inventory(g) for a in self.agents.values())
+            for g in GOODS
+        }
+        total_produced = {g: 0.0 for g in GOODS}
+        for agent_id, (good, amount, effort) in production.items():
+            total_produced[good] += amount
+
         record = DayRecord(
             day=self.day,
             production=production,
@@ -104,7 +139,12 @@ class World:
             health={a.get_id(): a.get_health() for a in self.agents.values()},
             wealth={a.get_id(): a.get_money() for a in self.agents.values()},
             prices=dict(self.last_prices),
-            rounds=self.market.get_rounds()
+            rounds=self.market.get_rounds(),
+            total_money=total_money,
+            total_inventory=total_inventory,
+            total_produced=total_produced,
+            total_listed=self.market.get_total_listed(),
+            total_sold=self.market.get_total_sold(),
         )
         self.history.append(record)
         return record

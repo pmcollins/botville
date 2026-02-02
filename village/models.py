@@ -29,3 +29,9 @@ class DayRecord:
     wealth: dict  # {agent_id: value}
     prices: dict  # {good: avg_price}
     rounds: int = 1  # trading rounds
+    # Diagnostics
+    total_money: float = 0.0  # sum of all agent money
+    total_inventory: dict = None  # {good: total} across all agents
+    total_produced: dict = None  # {good: amount} produced this day
+    total_listed: dict = None  # {good: amount} offered for sale
+    total_sold: dict = None  # {good: amount} actually sold

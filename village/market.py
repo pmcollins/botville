@@ -12,15 +12,28 @@ class Market:
         self._offers: list[Offer] = []
         self._transactions: list[Transaction] = []
         self._rounds: int = 0
+        self._total_listed: dict[str, float] = {g: 0.0 for g in GOODS}
 
     def get_rounds(self) -> int:
         return self._rounds
 
+    def get_total_listed(self) -> dict[str, float]:
+        return dict(self._total_listed)
+
+    def get_total_sold(self) -> dict[str, float]:
+        sold = {g: 0.0 for g in GOODS}
+        for t in self._transactions:
+            sold[t.good] += t.quantity
+        return sold
+
     def reset_offers(self) -> None:
         self._offers = []
+        self._total_listed = {g: 0.0 for g in GOODS}
 
     def add_offers(self, offers: list[Offer]) -> None:
         self._offers.extend(offers)
+        for offer in offers:
+            self._total_listed[offer.good] += offer.quantity
 
     def clear(self, agents: dict[str, Agent]) -> list[Transaction]:
         self._transactions = []

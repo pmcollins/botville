@@ -22,6 +22,7 @@ class Config:
     price_adjust_down_big: float = 0.90
     min_price: float = 0.01
     min_trade: float = 0.5
+    price_ma_window: int = 5  # moving average window for price signals
 
 
 CONFIG = Config()
