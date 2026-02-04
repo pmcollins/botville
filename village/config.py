@@ -12,7 +12,7 @@ class Config:
     initial_price: float = 10.0
     max_effort: float = 1.4
     min_effort: float = 0.0
-    buffer_days: int = 2
+    buffer_days: int = 1
     daily_consumption: float = 1.0
     health_penalty: float = 10.0
     health_recovery: float = 5.0
