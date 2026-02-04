@@ -70,10 +70,6 @@ class PricingStrategy(Protocol):
         """Return adjusted ask price based on sales ratio"""
         ...
 
-    def on_sold_out(self, current_price: float) -> float:
-        """Return new price after selling out mid-day"""
-        ...
-
     def max_buy_price(self, health: float, inventory: float, base_price: float) -> float:
         """Return maximum price willing to pay"""
         ...
@@ -101,10 +97,6 @@ class StandardPricing:
                 current_price *= self.config.price_adjust_down_big
 
         return max(self.config.min_price, current_price)
-
-    def on_sold_out(self, current_price: float) -> float:
-        """Raise price when sold out mid-day"""
-        return max(self.config.min_price, current_price * self.config.price_adjust_up_small)
 
     def max_buy_price(self, health: float, inventory: float, base_price: float) -> float:
         """Desperate buyers pay more. Returns max price (1x-2x base)"""

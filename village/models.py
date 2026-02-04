@@ -28,7 +28,6 @@ class DayRecord:
     health: dict  # {agent_id: value}
     wealth: dict  # {agent_id: value}
     prices: dict  # {good: avg_price}
-    rounds: int = 1  # trading rounds
     # Diagnostics
     total_money: float = 0.0  # sum of all agent money
     total_inventory: dict = None  # {good: total} across all agents

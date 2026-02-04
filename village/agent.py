@@ -139,24 +139,6 @@ class Agent:
             )
             self._ask_prices[good] = new_price
 
-    def on_sold_out(self, good: str):
-        """Called when agent sells out of a good mid-day"""
-        new_price = self._pricing.on_sold_out(self._ask_prices[good])
-        self._ask_prices[good] = new_price
-
     def max_buy_price(self, good: str, base_price: float) -> float:
         """Return maximum price willing to pay for a good"""
         return self._pricing.max_buy_price(self._health, self._inventory[good], base_price)
-
-    def create_offer_for(self, good: str) -> Optional[Offer]:
-        """Create a new offer for sellable inventory"""
-        reserve = self._config.daily_consumption + self._config.buffer_days
-        sellable = self._inventory[good] - reserve
-        if sellable > 0:
-            return Offer(
-                seller_id=self._id,
-                good=good,
-                quantity=sellable,
-                price=self._ask_prices[good]
-            )
-        return None

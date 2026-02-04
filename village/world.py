@@ -139,7 +139,6 @@ class World:
             health={a.get_id(): a.get_health() for a in self.agents.values()},
             wealth={a.get_id(): a.get_money() for a in self.agents.values()},
             prices=dict(self.last_prices),
-            rounds=self.market.get_rounds(),
             total_money=total_money,
             total_inventory=total_inventory,
             total_produced=total_produced,

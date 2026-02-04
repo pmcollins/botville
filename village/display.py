@@ -225,8 +225,7 @@ class CompactDisplay:
             price = record.prices.get(g, 0)
             direction = self._price_direction(g, price)
             price_parts.append(f"{g.capitalize()} ${price:>5.2f}{direction}")
-        rounds_info = f"  ({record.rounds} rounds)" if record.rounds > 1 else ""
-        price_line = "  " + "   ".join(price_parts) + rounds_info
+        price_line = "  " + "   ".join(price_parts)
 
         # Summary line
         summary_line = ""

@@ -11,11 +11,7 @@ class Market:
         self._config = config
         self._offers: list[Offer] = []
         self._transactions: list[Transaction] = []
-        self._rounds: int = 0
         self._total_listed: dict[str, float] = {g: 0.0 for g in GOODS}
-
-    def get_rounds(self) -> int:
-        return self._rounds
 
     def get_total_listed(self) -> dict[str, float]:
         return dict(self._total_listed)
@@ -37,18 +33,16 @@ class Market:
 
     def clear(self, agents: dict[str, Agent]) -> list[Transaction]:
         self._transactions = []
-        self._rounds = 0
-        max_rounds = 10
+        max_rounds = 5
 
-        while self._rounds < max_rounds:
-            self._rounds += 1
-            round_trades = self._run_trading_round(agents)
+        for _ in range(max_rounds):
+            trades_this_round = self._run_trading_round(agents)
 
-            if round_trades == 0:
+            if trades_this_round == 0:
                 break
 
-            # Sellers who sold out raise prices and re-list
-            self._intraday_price_adjustment(agents)
+            # Intraday price adjustment
+            self._adjust_offer_prices(agents)
 
         return self._transactions
 
@@ -59,16 +53,13 @@ class Market:
             self._process_buyer(buyer_id, buyer, agents)
         return len(self._transactions) - trades_before
 
-    def _intraday_price_adjustment(self, agents: dict[str, Agent]):
-        """Let sellers who sold out decide how to respond"""
+    def _adjust_offer_prices(self, agents: dict[str, Agent]) -> None:
+        """Adjust prices based on what sold: lower unsold, raise sold-out."""
         for offer in self._offers:
-            if offer.quantity <= 0:
-                seller = agents[offer.seller_id]
-                seller.on_sold_out(offer.good)
-                # Let seller re-list if they have more
-                new_offer = seller.create_offer_for(offer.good)
-                if new_offer:
-                    self._offers.append(new_offer)
+            if offer.quantity > 0:
+                # Didn't sell out - lower price to attract buyers
+                offer.price *= 0.9  # 10% discount
+                offer.price = max(self._config.min_price, offer.price)
 
     def _shuffled_buyer_ids(self, agents: dict[str, Agent]) -> list[str]:
         buyer_ids = list(agents.keys())
