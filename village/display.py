@@ -47,17 +47,22 @@ class VerboseDisplay:
         lines.append(f"  Total: {total:.1f}")
 
         lines.append("\nMarket Prices:")
-        lines.append(f"  Food: {record.prices.get('food', 'N/A'):.2f} | Wood: {record.prices.get('wood', 'N/A'):.2f}")
+        price_parts = [f"{g.capitalize()}: {record.prices.get(g, 0):.2f}" for g in GOODS]
+        lines.append("  " + " | ".join(price_parts))
 
         if record.total_inventory:
             lines.append("\nEconomy:")
             lines.append(f"  Total Money: {record.total_money:.1f}")
-            lines.append(f"  Total Inventory: Food={record.total_inventory.get('food', 0):.1f}, Wood={record.total_inventory.get('wood', 0):.1f}")
+            inv_parts = [f"{g.capitalize()}={record.total_inventory.get(g, 0):.1f}" for g in GOODS]
+            lines.append(f"  Total Inventory: {', '.join(inv_parts)}")
             if record.total_produced:
-                lines.append(f"  Produced: Food={record.total_produced.get('food', 0):.1f}, Wood={record.total_produced.get('wood', 0):.1f}")
+                prod_parts = [f"{g.capitalize()}={record.total_produced.get(g, 0):.1f}" for g in GOODS]
+                lines.append(f"  Produced: {', '.join(prod_parts)}")
             if record.total_listed and record.total_sold:
-                lines.append(f"  Listed: Food={record.total_listed.get('food', 0):.1f}, Wood={record.total_listed.get('wood', 0):.1f}")
-                lines.append(f"  Sold: Food={record.total_sold.get('food', 0):.1f}, Wood={record.total_sold.get('wood', 0):.1f}")
+                listed_parts = [f"{g.capitalize()}={record.total_listed.get(g, 0):.1f}" for g in GOODS]
+                sold_parts = [f"{g.capitalize()}={record.total_sold.get(g, 0):.1f}" for g in GOODS]
+                lines.append(f"  Listed: {', '.join(listed_parts)}")
+                lines.append(f"  Sold: {', '.join(sold_parts)}")
 
         return "\n".join(lines)
 
@@ -65,14 +70,24 @@ class VerboseDisplay:
         lines = [f"\n{'='*50}", f"STATUS (Day {world.day})", "="*50]
 
         lines.append("\nAgents:")
-        lines.append(f"  {'ID':<4} {'Money':>8} {'Food':>6} {'Wood':>6} {'Health':>7} {'Ask F':>7} {'Ask W':>7}")
-        lines.append("  " + "-"*48)
+        # Build header dynamically
+        header_parts = [f"{'ID':<4}", f"{'Money':>8}"]
+        header_parts.extend(f"{g.capitalize():>6}" for g in GOODS)
+        header_parts.extend([f"{'Health':>7}"])
+        header_parts.extend(f"{'Ask '+g[0].upper():>7}" for g in GOODS)
+        lines.append("  " + " ".join(header_parts))
+        lines.append("  " + "-"*(8 + 7*len(GOODS) + 8 + 8*len(GOODS)))
 
         for aid in sorted(world.agents.keys()):
             a = world.agents[aid]
-            lines.append(f"  {a.get_id():<4} {a.get_money():>8.1f} {a.get_inventory('food'):>6.1f} {a.get_inventory('wood'):>6.1f} {a.get_health():>7.0f} {a.get_ask_price('food'):>7.2f} {a.get_ask_price('wood'):>7.2f}")
+            row_parts = [f"{a.get_id():<4}", f"{a.get_money():>8.1f}"]
+            row_parts.extend(f"{a.get_inventory(g):>6.1f}" for g in GOODS)
+            row_parts.append(f"{a.get_health():>7.0f}")
+            row_parts.extend(f"{a.get_ask_price(g):>7.2f}" for g in GOODS)
+            lines.append("  " + " ".join(row_parts))
 
-        lines.append(f"\nLast Transaction Prices: Food={world.last_prices['food']:.2f} Wood={world.last_prices['wood']:.2f}")
+        price_parts = [f"{g.capitalize()}={world.last_prices[g]:.2f}" for g in GOODS]
+        lines.append(f"\nLast Transaction Prices: {' '.join(price_parts)}")
 
         return "\n".join(lines)
 
@@ -130,8 +145,10 @@ class VerboseDisplay:
             lines.append(f"  │ Unmet needs: {needs}")
 
         # End state
-        lines.append(f"  │ State: ${a.get_money():.1f}  food:{a.get_inventory('food'):.1f}  wood:{a.get_inventory('wood'):.1f}  hp:{a.get_health():.0f}")
-        lines.append(f"  └ Ask prices: food=${a.get_ask_price('food'):.2f}  wood=${a.get_ask_price('wood'):.2f}")
+        inv_str = "  ".join(f"{g}:{a.get_inventory(g):.1f}" for g in GOODS)
+        lines.append(f"  │ State: ${a.get_money():.1f}  {inv_str}  hp:{a.get_health():.0f}")
+        price_str = "  ".join(f"{g}=${a.get_ask_price(g):.2f}" for g in GOODS)
+        lines.append(f"  └ Ask prices: {price_str}")
 
         return "\n".join(lines)
 
@@ -142,9 +159,13 @@ class VerboseDisplay:
         lines = [f"\n{'='*50}", "HISTORY", "="*50]
 
         lines.append("\nPrice Trend:")
-        lines.append(f"  {'Day':>4} {'Food':>8} {'Wood':>8}")
+        header_parts = [f"{'Day':>4}"]
+        header_parts.extend(f"{g.capitalize():>8}" for g in GOODS)
+        lines.append("  " + " ".join(header_parts))
         for r in world.history[-10:]:
-            lines.append(f"  {r.day:>4} {r.prices.get('food', 0):>8.2f} {r.prices.get('wood', 0):>8.2f}")
+            row_parts = [f"{r.day:>4}"]
+            row_parts.extend(f"{r.prices.get(g, 0):>8.2f}" for g in GOODS)
+            lines.append("  " + " ".join(row_parts))
 
         lines.append("\nWealth Trend (total):")
         for r in world.history[-10:]:
@@ -215,6 +236,10 @@ class CompactDisplay:
 
         return " ".join(parts) if parts else ""
 
+    def _format_inventory_state(self, inv_str: str) -> str:
+        """Format inventory columns for alignment."""
+        return inv_str
+
     def render_day(self, record: DayRecord, world: World) -> str:
         box_width = 52
         lines = [f"\n{'═'*22} DAY {record.day} {'═'*24}"]
@@ -243,14 +268,18 @@ class CompactDisplay:
             lines.append("│" + summary_line.ljust(box_width) + "│")
         lines.append("└" + "─" * box_width + "┘")
 
-        lines.append("  ------------- state -----------  ------ today ------")
-        lines.append("      $        food   wood   hp     work    trades")
+        # Build header dynamically
+        goods_header = "   ".join(f"{g[:4]:>4}" for g in GOODS)
+        lines.append(f"  ------------- state -----------  ------ today ------")
+        lines.append(f"      $        {goods_header}   hp     work    trades")
 
         for aid in sorted(world.agents.keys()):
             a = world.agents[aid]
             money_bar = self._bar(a.get_money(), self.max_money, 8, "●")
-            food_bar = self._bar(a.get_inventory("food"), self.max_inventory, 4, "●")
-            wood_bar = self._bar(a.get_inventory("wood"), self.max_inventory, 4, "●")
+
+            # Build inventory bars dynamically
+            inv_bars = " ".join(f"[{self._bar(a.get_inventory(g), self.max_inventory, 4, '●')}]" for g in GOODS)
+
             health_bar = self._bar(a.get_health(), 100, 3, "♥")
 
             _, _, effort = record.production[aid]
@@ -258,7 +287,7 @@ class CompactDisplay:
 
             activity = self._agent_activity(aid, record)
 
-            lines.append(f"{aid} [{money_bar}]  [{food_bar}] [{wood_bar}] [{health_bar}]  [{effort_bar}]  {activity}")
+            lines.append(f"{aid} [{money_bar}]  {inv_bars} [{health_bar}]  [{effort_bar}]  {activity}")
 
         for g in GOODS:
             self.prev_prices[g] = record.prices.get(g, 0)
@@ -277,14 +306,19 @@ class CompactDisplay:
         lines.append("  " + "   ".join(price_parts))
         lines.append("")
 
-        lines.append("        $        food   wood   hp")
+        # Build header dynamically
+        goods_header = "   ".join(f"{g[:4]:>4}" for g in GOODS)
+        lines.append(f"        $        {goods_header}   hp")
+
         for aid in sorted(world.agents.keys()):
             a = world.agents[aid]
             money_bar = self._bar(a.get_money(), self.max_money, 8, "●")
-            food_bar = self._bar(a.get_inventory("food"), self.max_inventory, 4, "●")
-            wood_bar = self._bar(a.get_inventory("wood"), self.max_inventory, 4, "●")
+
+            # Build inventory bars dynamically
+            inv_bars = " ".join(f"[{self._bar(a.get_inventory(g), self.max_inventory, 4, '●')}]" for g in GOODS)
+
             health_bar = self._bar(a.get_health(), 100, 3, "♥")
-            lines.append(f"  {aid} [{money_bar}]  [{food_bar}] [{wood_bar}] [{health_bar}]")
+            lines.append(f"  {aid} [{money_bar}]  {inv_bars} [{health_bar}]")
 
         return "\n".join(lines)
 
@@ -296,8 +330,8 @@ class CompactDisplay:
         lines = [f"\n{'═'*20} AGENT {a.get_id()} {'═'*20}"]
         lines.append("  Skills: " + ", ".join(f"{g}={a.get_skill(g)}" for g in GOODS))
         lines.append(f"  Money:  ${a.get_money():.2f}")
-        lines.append(f"  Food:   {a.get_inventory('food'):.2f}")
-        lines.append(f"  Wood:   {a.get_inventory('wood'):.2f}")
+        for g in GOODS:
+            lines.append(f"  {g.capitalize()}:   {a.get_inventory(g):.2f}")
         lines.append(f"  Health: {a.get_health():.0f}")
         return "\n".join(lines)
 
@@ -361,15 +395,18 @@ class CompactDisplay:
         }
         after_trade_money = start_money - money_spent + money_earned
 
+        def inv_str(inv: dict[str, float]) -> str:
+            return "  ".join(f"{g[0]}:{inv[g]:>4.1f}" for g in GOODS)
+
         # 1. Beginning of day
-        lines.append(f"  │ START   ${start_money:>5.1f}  f:{start_inv['food']:>4.1f}  w:{start_inv['wood']:>4.1f}")
+        lines.append(f"  │ START   ${start_money:>5.1f}  {inv_str(start_inv)}")
 
         # 2. Production
         if prod_amount > 0:
             lines.append(f"  │ PRODUCE +{prod_amount:.1f} {prod_good} (effort {effort:.1f})")
         else:
             lines.append(f"  │ PRODUCE (resting)")
-        lines.append(f"  │         ${start_money:>5.1f}  f:{after_prod_inv['food']:>4.1f}  w:{after_prod_inv['wood']:>4.1f}")
+        lines.append(f"  │         ${start_money:>5.1f}  {inv_str(after_prod_inv)}")
 
         # 3. Trades
         if sells or buys:
@@ -378,18 +415,19 @@ class CompactDisplay:
                 lines.append(f"  │         -{qty:.1f}{good[0]} → {buyer} @ ${price:.1f} = +${qty*price:.1f}")
             for good, qty, price, seller in buys:
                 lines.append(f"  │         +{qty:.1f}{good[0]} ← {seller} @ ${price:.1f} = -${qty*price:.1f}")
-            lines.append(f"  │         ${after_trade_money:>5.1f}  f:{after_trade_inv['food']:>4.1f}  w:{after_trade_inv['wood']:>4.1f}")
+            lines.append(f"  │         ${after_trade_money:>5.1f}  {inv_str(after_trade_inv)}")
         else:
             lines.append(f"  │ TRADE   (none)")
 
         # 4. Consumption & final state
-        lines.append(f"  │ CONSUME -{consumed['food']:.1f}f -{consumed['wood']:.1f}w")
+        consume_str = " ".join(f"-{consumed[g]:.1f}{g[0]}" for g in GOODS)
+        lines.append(f"  │ CONSUME {consume_str}")
         if agent_id in record.unmet_needs:
             unmet = record.unmet_needs[agent_id]
             needs = ", ".join(f"!{g[0]}" for g, v in unmet.items() if v > 0)
             if needs:
                 lines.append(f"  │         UNMET: {needs}")
-        lines.append(f"  └ END     ${final_money:>5.1f}  f:{final_inv['food']:>4.1f}  w:{final_inv['wood']:>4.1f}  hp:{a.get_health():.0f}")
+        lines.append(f"  └ END     ${final_money:>5.1f}  {inv_str(final_inv)}  hp:{a.get_health():.0f}")
 
         return "\n".join(lines)
 
@@ -398,9 +436,13 @@ class CompactDisplay:
             return "No history yet."
 
         lines = [f"\n{'═'*40} HISTORY {'═'*40}"]
-        lines.append(f"  {'Day':>4}  {'Food':>8}  {'Wood':>8}")
+        header_parts = [f"{'Day':>4}"]
+        header_parts.extend(f"{g.capitalize():>8}" for g in GOODS)
+        lines.append("  " + "  ".join(header_parts))
         for r in world.history[-10:]:
-            lines.append(f"  {r.day:>4}  ${r.prices.get('food', 0):>7.2f}  ${r.prices.get('wood', 0):>7.2f}")
+            row_parts = [f"{r.day:>4}"]
+            row_parts.extend(f"${r.prices.get(g, 0):>7.2f}" for g in GOODS)
+            lines.append("  " + "  ".join(row_parts))
         return "\n".join(lines)
 
     def render_help(self) -> str:

@@ -6,6 +6,7 @@ A simple economic simulation demonstrating emergent price discovery.
 
 from typing import Optional
 
+from .config import GOODS
 from .world import World
 from .display import Display, CompactDisplay, VerboseDisplay
 
@@ -20,10 +21,12 @@ def repl(display: Optional[Display] = None):
     print("VILLAGE ECONOMY SIMULATION v0")
     print("═"*50)
     print("\nAgents:")
-    print("      food  wood")
+    header = "      " + "  ".join(f"{g[:4]:>4}" for g in GOODS)
+    print(header)
     for aid in sorted(world.agents.keys()):
         a = world.agents[aid]
-        print(f"  {aid}   {a.get_skill('food'):>3.1f}   {a.get_skill('wood'):>3.1f}")
+        skills = "  ".join(f"{a.get_skill(g):>4.1f}" for g in GOODS)
+        print(f"  {aid}   {skills}")
     print(current_display.render_help())
 
     while True:
