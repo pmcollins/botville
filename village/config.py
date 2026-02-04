@@ -53,6 +53,3 @@ class Config:
     def reserve(self) -> float:
         """Target inventory per good (consumption + buffer)."""
         return self.daily_consumption + self.buffer_days
-
-
-CONFIG = Config()

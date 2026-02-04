@@ -1,6 +1,6 @@
 """Village Economy Simulation"""
 
-from .config import Config, CONFIG, GOODS
+from .config import Config, GOODS
 from .models import Offer, Transaction, DayRecord
 from .strategies import ProductionStrategy, StandardProduction, PricingStrategy, StandardPricing
 from .agent import Agent
@@ -10,7 +10,7 @@ from .display import Display, VerboseDisplay, CompactDisplay
 from .main import repl
 
 __all__ = [
-    "Config", "CONFIG", "GOODS",
+    "Config", "GOODS",
     "Offer", "Transaction", "DayRecord",
     "ProductionStrategy", "StandardProduction", "PricingStrategy", "StandardPricing",
     "Agent",

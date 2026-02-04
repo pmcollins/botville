@@ -15,6 +15,10 @@ class Display(Protocol):
 
 
 class VerboseDisplay:
+    def __init__(self, config: Optional[Config] = None):
+        # Config accepted for API consistency with CompactDisplay
+        pass
+
     def render_day(self, record: DayRecord, world: World) -> str:
         lines = [f"\n{'='*50}", f"DAY {record.day}", "="*50]
 
