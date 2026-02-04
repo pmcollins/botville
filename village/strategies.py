@@ -3,6 +3,10 @@ from typing import Protocol
 from .config import Config, GOODS, get_good
 
 
+# ============================================================================
+# Protocols
+# ============================================================================
+
 class BuyingStrategy(Protocol):
     """Pluggable buying decision-making"""
 
@@ -14,6 +18,51 @@ class BuyingStrategy(Protocol):
         """Calculate how much of a good is needed"""
         ...
 
+    def calculate_buy_quantity(self, need: float, offer_quantity: float,
+                               money: float, effective_price: float) -> float:
+        """Calculate how much to buy given constraints"""
+        ...
+
+
+class ProductionStrategy(Protocol):
+    """Pluggable production decision-making"""
+
+    def choose_good(self, skills: dict[str, float], prices: dict[str, float]) -> str:
+        """Decide which good to produce"""
+        ...
+
+    def get_effort(self, inventory: dict[str, float], health: float) -> float:
+        """Decide how much effort to expend"""
+        ...
+
+    def should_produce(self, inventory: dict[str, float], health: float, min_recent_health: float) -> bool:
+        """Decide whether to produce at all"""
+        ...
+
+
+class PricingStrategy(Protocol):
+    """Pluggable pricing behavior for agents"""
+
+    def adjust_ask_price(self, listed: float, sold: float, current_price: float) -> float:
+        """Return adjusted ask price based on sales ratio"""
+        ...
+
+    def max_buy_price(self, health: float, inventory: float, base_price: float) -> float:
+        """Return maximum price willing to pay"""
+        ...
+
+
+class SignalPriceStrategy(Protocol):
+    """Pluggable market-level price signal adjustments"""
+
+    def adjust_for_scarcity(self, price: float, unmet_demand: float) -> float:
+        """Adjust price signal when demand exceeds supply"""
+        ...
+
+
+# ============================================================================
+# Implementations
+# ============================================================================
 
 class StandardBuying:
     """Default buying: prioritize by penalty-weighted shortage"""
@@ -35,21 +84,10 @@ class StandardBuying:
         need = self.config.reserve - inventory
         return max(0.0, need)
 
-
-class ProductionStrategy(Protocol):
-    """Pluggable production decision-making"""
-
-    def choose_good(self, skills: dict[str, float], prices: dict[str, float]) -> str:
-        """Decide which good to produce"""
-        ...
-
-    def get_effort(self, inventory: dict[str, float], health: float) -> float:
-        """Decide how much effort to expend"""
-        ...
-
-    def should_produce(self, inventory: dict[str, float], health: float, min_recent_health: float) -> bool:
-        """Decide whether to produce at all"""
-        ...
+    def calculate_buy_quantity(self, need: float, offer_quantity: float,
+                               money: float, effective_price: float) -> float:
+        affordable = money / effective_price
+        return min(need, offer_quantity, affordable)
 
 
 class StandardProduction:
@@ -102,18 +140,6 @@ class StandardProduction:
         return True
 
 
-class PricingStrategy(Protocol):
-    """Pluggable pricing behavior for agents"""
-
-    def adjust_ask_price(self, listed: float, sold: float, current_price: float) -> float:
-        """Return adjusted ask price based on sales ratio"""
-        ...
-
-    def max_buy_price(self, health: float, inventory: float, base_price: float) -> float:
-        """Return maximum price willing to pay"""
-        ...
-
-
 class StandardPricing:
     """Default pricing strategy based on sales ratios and desperation"""
 
@@ -147,3 +173,15 @@ class StandardPricing:
 
         multiplier = 1.0 + max(health_desperation, inv_desperation)
         return base_price * multiplier
+
+
+class StandardSignalPricing:
+    """Default market-level price signal adjustments"""
+
+    def __init__(self, config: Config):
+        self.config = config
+
+    def adjust_for_scarcity(self, price: float, unmet_demand: float) -> float:
+        if unmet_demand > 0:
+            return price * self.config.price_adjust_up_big
+        return price

@@ -33,16 +33,15 @@ class Market:
 
     def clear(self, agents: dict[str, Agent]) -> list[Transaction]:
         self._transactions = []
-        max_rounds = 5
 
-        for _ in range(max_rounds):
+        for _ in range(self._config.market_rounds):
             trades_this_round = self._run_trading_round(agents)
 
             if trades_this_round == 0:
                 break
 
             # Intraday price adjustment
-            self._adjust_offer_prices(agents)
+            self._adjust_offer_prices()
 
         return self._transactions
 
@@ -53,7 +52,7 @@ class Market:
             self._process_buyer(buyer_id, buyer, agents)
         return len(self._transactions) - trades_before
 
-    def _adjust_offer_prices(self, agents: dict[str, Agent]) -> None:
+    def _adjust_offer_prices(self) -> None:
         """Adjust prices based on what sold: lower unsold, raise sold-out."""
         for offer in self._offers:
             if offer.quantity > 0:
@@ -87,16 +86,11 @@ class Market:
 
     def _try_execute_transaction(self, buyer_id: str, buyer: Agent, good: str,
                                   need: float, offer: Offer, agents: dict[str, Agent]) -> float:
-        buy_qty = self._calculate_buy_quantity(buyer, good, need, offer)
+        buy_qty = buyer.calculate_buy_quantity(good, need, offer.quantity, offer.price)
         if buy_qty >= self._config.min_trade:
             self._execute_transaction(buyer_id, buyer, good, buy_qty, offer, agents)
             need -= buy_qty
         return need
-
-    def _calculate_buy_quantity(self, buyer: Agent, good: str, need: float, offer: Offer) -> float:
-        effective_price = buyer.max_buy_price(good, offer.price)
-        affordable = buyer.get_money() / effective_price
-        return min(need, offer.quantity, affordable)
 
     def _execute_transaction(self, buyer_id: str, buyer: Agent, good: str,
                               qty: float, offer: Offer, agents: dict[str, Agent]):

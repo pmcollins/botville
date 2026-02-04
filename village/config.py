@@ -44,6 +44,7 @@ class Config:
     min_trade: float = 0.5
     price_ma_window: int = 5  # moving average window for price signals
     intraday_discount: float = 0.9  # price multiplier for unsold goods each round
+    market_rounds: int = 5  # max trading rounds per market clear
 
     @property
     def reserve(self) -> float:

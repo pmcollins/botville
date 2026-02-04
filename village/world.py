@@ -4,6 +4,7 @@ from .config import Config, CONFIG, GOODS
 from .models import DayRecord, Transaction
 from .agent import Agent
 from .market import Market
+from .strategies import SignalPriceStrategy, StandardSignalPricing
 
 
 class AgentFactory:
@@ -45,12 +46,14 @@ class AgentFactory:
 class World:
     def __init__(self, config: Optional[Config] = None,
                  agent_factory: Optional[AgentFactory] = None,
-                 market: Optional[Market] = None):
+                 market: Optional[Market] = None,
+                 signal_pricing: Optional[SignalPriceStrategy] = None):
         self.config = config or CONFIG
         self.factory = agent_factory or AgentFactory(self.config)
         self.day = 0
         self.agents = self.factory.create_agents()
         self.market = market or Market(self.config)
+        self._signal_pricing = signal_pricing or StandardSignalPricing(self.config)
         self.history: list[DayRecord] = []
         self.last_prices = {g: self.config.initial_price for g in GOODS}
         self._price_history: dict[str, list[float]] = {g: [] for g in GOODS}
@@ -114,9 +117,9 @@ class World:
                 total_unmet = sum(
                     unmet.get(good, 0) for unmet in unmet_needs.values()
                 )
-                if total_unmet > 0:
-                    # Scarcity - raise price
-                    self.last_prices[good] *= self.config.price_adjust_up_big
+                self.last_prices[good] = self._signal_pricing.adjust_for_scarcity(
+                    self.last_prices[good], total_unmet
+                )
             # Track price history for moving average
             self._price_history[good].append(self.last_prices[good])
 

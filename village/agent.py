@@ -120,6 +120,11 @@ class Agent:
     def buy_priority(self) -> list[str]:
         return self._buying.buy_priority(self._inventory)
 
+    def calculate_buy_quantity(self, good: str, need: float, offer_quantity: float,
+                               offer_price: float) -> float:
+        effective_price = self.max_buy_price(good, offer_price)
+        return self._buying.calculate_buy_quantity(need, offer_quantity, self._money, effective_price)
+
     def consume(self) -> dict[str, float]:
         unmet = self._consume_goods()
         self._update_health(unmet)
