@@ -2,18 +2,23 @@ from typing import Optional
 
 from .config import Config, GOODS, get_good
 from .models import Offer
-from .strategies import ProductionStrategy, PricingStrategy, StandardProduction, StandardPricing
+from .strategies import (
+    ProductionStrategy, PricingStrategy, BuyingStrategy,
+    StandardProduction, StandardPricing, StandardBuying
+)
 
 
 class Agent:
     def __init__(self, agent_id: str, skills: dict[str, float], config: Config,
                  production_strategy: Optional[ProductionStrategy] = None,
-                 pricing_strategy: Optional[PricingStrategy] = None):
+                 pricing_strategy: Optional[PricingStrategy] = None,
+                 buying_strategy: Optional[BuyingStrategy] = None):
         self._id = agent_id
         self._skills = skills
         self._config = config
         self._production = production_strategy or StandardProduction(config)
         self._pricing = pricing_strategy or StandardPricing(config)
+        self._buying = buying_strategy or StandardBuying(config)
 
         self._money = config.initial_money
         self._inventory = {g: config.initial_inventory for g in GOODS}
@@ -110,11 +115,10 @@ class Agent:
         return offers
 
     def calculate_need(self, good: str) -> float:
-        need = self._config.reserve - self._inventory[good]
-        return max(0.0, need)
+        return self._buying.calculate_need(good, self._inventory[good])
 
     def buy_priority(self) -> list[str]:
-        return sorted(GOODS, key=lambda g: self._inventory[g])
+        return self._buying.buy_priority(self._inventory)
 
     def consume(self) -> dict[str, float]:
         unmet = self._consume_goods()

@@ -1,6 +1,39 @@
 from typing import Protocol
 
-from .config import Config, GOODS
+from .config import Config, GOODS, get_good
+
+
+class BuyingStrategy(Protocol):
+    """Pluggable buying decision-making"""
+
+    def buy_priority(self, inventory: dict[str, float]) -> list[str]:
+        """Return goods in order of buying priority (most urgent first)"""
+        ...
+
+    def calculate_need(self, good: str, inventory: float) -> float:
+        """Calculate how much of a good is needed"""
+        ...
+
+
+class StandardBuying:
+    """Default buying: prioritize by penalty-weighted shortage"""
+
+    def __init__(self, config: Config):
+        self.config = config
+
+    def buy_priority(self, inventory: dict[str, float]) -> list[str]:
+        """Prioritize goods by urgency = penalty * shortage ratio."""
+        def urgency(good: str) -> float:
+            inv = inventory.get(good, 0.0)
+            shortage = max(0.0, self.config.reserve - inv)
+            penalty = get_good(good).penalty_multiplier
+            return penalty * shortage
+
+        return sorted(GOODS, key=urgency, reverse=True)
+
+    def calculate_need(self, good: str, inventory: float) -> float:
+        need = self.config.reserve - inventory
+        return max(0.0, need)
 
 
 class ProductionStrategy(Protocol):
