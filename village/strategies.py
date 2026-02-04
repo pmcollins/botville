@@ -14,7 +14,7 @@ class ProductionStrategy(Protocol):
         """Decide how much effort to expend"""
         ...
 
-    def should_produce(self, inventory: dict[str, float], health: float) -> bool:
+    def should_produce(self, inventory: dict[str, float], health: float, min_recent_health: float) -> bool:
         """Decide whether to produce at all"""
         ...
 
@@ -45,10 +45,18 @@ class StandardProduction:
         effort = self.config.min_effort + max(shortage_effort, health_urgency)
         return min(self.config.max_effort, effort)
 
-    def should_produce(self, inventory: dict[str, float], health: float) -> bool:
+    def should_produce(self, inventory: dict[str, float], health: float, min_recent_health: float) -> bool:
         target_per_good = self.config.daily_consumption + self.config.buffer_days
         total_target = target_per_good * len(GOODS)
         total_inventory = sum(inventory.get(g, 0.0) for g in GOODS)
+
+        # Always produce if health is low - survival is priority
+        if health < self.config.initial_health:
+            return True
+
+        # Always produce if recently traumatized - avoid relapse
+        if min_recent_health < self.config.initial_health:
+            return True
 
         # Rest if all goods are satisfied
         all_satisfied = all(inventory.get(g, 0.0) >= target_per_good for g in GOODS)

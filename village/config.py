@@ -3,6 +3,12 @@ from dataclasses import dataclass
 
 GOODS = ["food", "wood"]
 
+# Health penalty multipliers per good (1.0 = full penalty, 0.5 = half)
+GOOD_PENALTIES = {
+    "food": 1.0,   # Essential - full health penalty
+    "wood": 0.5,   # Less essential - half penalty
+}
+
 
 @dataclass
 class Config:

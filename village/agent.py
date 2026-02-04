@@ -1,6 +1,6 @@
 from typing import Optional
 
-from .config import Config, GOODS
+from .config import Config, GOODS, GOOD_PENALTIES
 from .models import Offer
 from .strategies import ProductionStrategy, PricingStrategy, StandardProduction, StandardPricing
 
@@ -18,6 +18,7 @@ class Agent:
         self._money = config.initial_money
         self._inventory = {g: config.initial_inventory for g in GOODS}
         self._health = config.initial_health
+        self._health_history: list[float] = []  # Track recent health for trauma memory
         self._ask_prices = {g: config.initial_price for g in GOODS}
         self._listed = {g: 0.0 for g in GOODS}
         self._sold = {g: 0.0 for g in GOODS}
@@ -40,6 +41,13 @@ class Agent:
 
     def get_health(self) -> float:
         return self._health
+
+    def get_min_recent_health(self, window: int = 5) -> float:
+        """Return lowest health in recent history (for trauma memory)."""
+        if not self._health_history:
+            return self._health
+        recent = self._health_history[-window:]
+        return min(recent)
 
     def get_ask_price(self, good: str) -> float:
         return self._ask_prices.get(good, 0.0)
@@ -73,7 +81,8 @@ class Agent:
         return self._production.get_effort(self._inventory, self._health)
 
     def produce(self, good: str) -> tuple[float, float]:
-        if not self._production.should_produce(self._inventory, self._health):
+        min_recent = self.get_min_recent_health()
+        if not self._production.should_produce(self._inventory, self._health, min_recent):
             return 0.0, 0.0
 
         effort = self.get_effort()
@@ -112,6 +121,7 @@ class Agent:
     def consume(self) -> dict[str, float]:
         unmet = self._consume_goods()
         self._update_health(unmet)
+        self._health_history.append(self._health)  # Record for trauma memory
         return unmet
 
     def _consume_goods(self) -> dict[str, float]:
@@ -123,7 +133,8 @@ class Agent:
             else:
                 unmet[good] = self._config.daily_consumption - self._inventory[good]
                 self._inventory[good] = 0.0
-                self._health -= self._config.health_penalty
+                penalty = self._config.health_penalty * GOOD_PENALTIES.get(good, 1.0)
+                self._health -= penalty
         return unmet
 
     def _update_health(self, unmet: dict[str, float]):
