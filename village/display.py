@@ -1,6 +1,6 @@
-from typing import Protocol
+from typing import Protocol, Optional
 
-from .config import GOODS
+from .config import Config, GOODS
 from .models import DayRecord
 from .world import World
 
@@ -189,9 +189,9 @@ Commands:
 
 
 class CompactDisplay:
-    def __init__(self, max_money: float = 100.0, max_inventory: float = 10.0):
-        self.max_money = max_money
-        self.max_inventory = max_inventory
+    def __init__(self, config: Optional[Config] = None):
+        self.max_money = config.display_max_money if config else 100.0
+        self.max_inventory = config.display_max_inventory if config else 10.0
         self.prev_prices: dict[str, float] = {}
 
     def _bar(self, value: float, max_val: float, width: int, char: str = "█") -> str:

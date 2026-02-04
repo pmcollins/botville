@@ -13,8 +13,8 @@ from .display import Display, CompactDisplay, VerboseDisplay
 
 def repl(display: Optional[Display] = None):
     world = World()
-    current_display: Display = display or CompactDisplay()
-    displays: dict[str, Display] = {"compact": CompactDisplay(), "verbose": VerboseDisplay()}
+    current_display: Display = display or CompactDisplay(world.config)
+    displays: dict[str, Display] = {"compact": CompactDisplay(world.config), "verbose": VerboseDisplay()}
     followed_agent: Optional[str] = None
 
     print("\n" + "═"*50)
