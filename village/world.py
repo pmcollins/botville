@@ -7,34 +7,37 @@ from .market import Market
 from .strategies import SignalPriceStrategy, StandardSignalPricing
 
 
+DEFAULT_SKILL_TEMPLATES = [
+    # Food specialists (high food, low wood)
+    {"food": 1.5, "wood": 0.3},
+    {"food": 1.5, "wood": 0.4},
+    {"food": 1.5, "wood": 0.5},
+    {"food": 1.5, "wood": 0.6},
+    # Generalists (balanced, but varied to avoid herd behavior)
+    {"food": 1.3, "wood": 1.5},  # slight wood lean
+    {"food": 1.4, "wood": 1.4},  # balanced
+    {"food": 1.5, "wood": 1.4},  # slight food lean
+    {"food": 1.6, "wood": 1.3},  # food lean
+    # Wood specialists (high wood, low food)
+    {"food": 0.6, "wood": 1.5},
+    {"food": 0.5, "wood": 1.5},
+    {"food": 0.4, "wood": 1.5},
+    {"food": 0.3, "wood": 1.5},
+]
+
+
 class AgentFactory:
     """Creates agents with configurable skills and strategies"""
 
-    SKILL_TEMPLATES = [
-        # Food specialists (high food, low wood)
-        {"food": 1.5, "wood": 0.3},
-        {"food": 1.5, "wood": 0.4},
-        {"food": 1.5, "wood": 0.5},
-        {"food": 1.5, "wood": 0.6},
-        # Generalists (balanced, but varied to avoid herd behavior)
-        {"food": 1.3, "wood": 1.5},  # slight wood lean
-        {"food": 1.4, "wood": 1.4},  # balanced
-        {"food": 1.5, "wood": 1.4},  # slight food lean
-        {"food": 1.6, "wood": 1.3},  # food lean
-        # Wood specialists (high wood, low food)
-        {"food": 0.6, "wood": 1.5},
-        {"food": 0.5, "wood": 1.5},
-        {"food": 0.4, "wood": 1.5},
-        {"food": 0.3, "wood": 1.5},
-    ]
-
-    def __init__(self, config: Config):
+    def __init__(self, config: Config,
+                 skill_templates: Optional[list[dict[str, float]]] = None):
         self.config = config
+        self.skill_templates = skill_templates or DEFAULT_SKILL_TEMPLATES
 
     def create_agents(self, population: int = 12) -> dict[str, Agent]:
         agents = {}
         for i in range(population):
-            skills = self.SKILL_TEMPLATES[i % len(self.SKILL_TEMPLATES)]
+            skills = self.skill_templates[i % len(self.skill_templates)]
             agent_id = f"{chr(ord('A') + (i % 26))}{i // 26 if i >= 26 else ''}".strip()
             agents[agent_id] = self.create_agent(agent_id, dict(skills))
         return agents
