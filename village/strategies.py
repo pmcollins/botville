@@ -32,8 +32,7 @@ class StandardProduction:
         )
 
     def get_effort(self, inventory: dict[str, float], health: float) -> float:
-        target = self.config.daily_consumption + self.config.buffer_days
-        total_shortage = sum(max(0.0, target - inventory.get(g, 0.0)) for g in GOODS)
+        total_shortage = sum(max(0.0, self.config.reserve - inventory.get(g, 0.0)) for g in GOODS)
 
         health_ratio = health / self.config.initial_health
         health_urgency = (1.0 - health_ratio) * self.config.max_effort if health_ratio < 1.0 else 0.0
@@ -46,8 +45,7 @@ class StandardProduction:
         return min(self.config.max_effort, effort)
 
     def should_produce(self, inventory: dict[str, float], health: float, min_recent_health: float) -> bool:
-        target_per_good = self.config.daily_consumption + self.config.buffer_days
-        total_target = target_per_good * len(GOODS)
+        total_target = self.config.reserve * len(GOODS)
         total_inventory = sum(inventory.get(g, 0.0) for g in GOODS)
 
         # Always produce if health is low - survival is priority
@@ -59,7 +57,7 @@ class StandardProduction:
             return True
 
         # Rest if all goods are satisfied
-        all_satisfied = all(inventory.get(g, 0.0) >= target_per_good for g in GOODS)
+        all_satisfied = all(inventory.get(g, 0.0) >= self.config.reserve for g in GOODS)
         if all_satisfied:
             return False
 
@@ -111,8 +109,7 @@ class StandardPricing:
         health_ratio = health / self.config.initial_health
         health_desperation = 1.0 - health_ratio
 
-        target = self.config.daily_consumption + self.config.buffer_days
-        inv_ratio = min(1.0, inventory / target)
+        inv_ratio = min(1.0, inventory / self.config.reserve)
         inv_desperation = 1.0 - inv_ratio
 
         multiplier = 1.0 + max(health_desperation, inv_desperation)

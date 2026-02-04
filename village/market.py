@@ -58,7 +58,7 @@ class Market:
         for offer in self._offers:
             if offer.quantity > 0:
                 # Didn't sell out - lower price to attract buyers
-                offer.price *= 0.9  # 10% discount
+                offer.price *= self._config.intraday_discount
                 offer.price = max(self._config.min_price, offer.price)
 
     def _shuffled_buyer_ids(self, agents: dict[str, Agent]) -> list[str]:
@@ -121,8 +121,6 @@ class Market:
             price=price,
             total=total
         ))
-
-        return self._transactions
 
     def get_avg_prices(self) -> dict[str, Optional[float]]:
         prices = {}

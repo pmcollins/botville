@@ -1,6 +1,6 @@
 from typing import Optional
 
-from .config import Config, GOODS, GOOD_PENALTIES
+from .config import Config, GOODS, get_good
 from .models import Offer
 from .strategies import ProductionStrategy, PricingStrategy, StandardProduction, StandardPricing
 
@@ -92,10 +92,9 @@ class Agent:
 
     def create_offers(self) -> list[Offer]:
         offers = []
-        reserve = self._config.daily_consumption + self._config.buffer_days
 
         for good in GOODS:
-            sellable = self._inventory[good] - reserve
+            sellable = self._inventory[good] - self._config.reserve
             if sellable > 0:
                 offers.append(Offer(
                     seller_id=self._id,
@@ -111,8 +110,7 @@ class Agent:
         return offers
 
     def calculate_need(self, good: str) -> float:
-        target = self._config.daily_consumption + self._config.buffer_days
-        need = target - self._inventory[good]
+        need = self._config.reserve - self._inventory[good]
         return max(0.0, need)
 
     def buy_priority(self) -> list[str]:
@@ -133,7 +131,7 @@ class Agent:
             else:
                 unmet[good] = self._config.daily_consumption - self._inventory[good]
                 self._inventory[good] = 0.0
-                penalty = self._config.health_penalty * GOOD_PENALTIES.get(good, 1.0)
+                penalty = self._config.health_penalty * get_good(good).penalty_multiplier
                 self._health -= penalty
         return unmet
 

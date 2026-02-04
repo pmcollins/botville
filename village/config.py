@@ -1,13 +1,27 @@
 from dataclasses import dataclass
 
 
-GOODS = ["food", "wood"]
+@dataclass(frozen=True)
+class Good:
+    """Represents a tradeable good with its properties."""
+    name: str
+    penalty_multiplier: float = 1.0  # Health penalty when missing (1.0 = full)
 
-# Health penalty multipliers per good (1.0 = full penalty, 0.5 = half)
-GOOD_PENALTIES = {
-    "food": 1.0,   # Essential - full health penalty
-    "wood": 0.5,   # Less essential - half penalty
-}
+
+# Define all goods with their properties
+GOODS_CONFIG = [
+    Good("food", penalty_multiplier=1.0),   # Essential - full health penalty
+    Good("wood", penalty_multiplier=0.5),   # Less essential - half penalty
+]
+
+# Derived helpers for backward compatibility and convenience
+GOODS = [g.name for g in GOODS_CONFIG]
+GOODS_BY_NAME: dict[str, Good] = {g.name: g for g in GOODS_CONFIG}
+
+
+def get_good(name: str) -> Good:
+    """Get a Good by name. Raises KeyError if not found."""
+    return GOODS_BY_NAME[name]
 
 
 @dataclass
@@ -29,6 +43,12 @@ class Config:
     min_price: float = 0.01
     min_trade: float = 0.5
     price_ma_window: int = 5  # moving average window for price signals
+    intraday_discount: float = 0.9  # price multiplier for unsold goods each round
+
+    @property
+    def reserve(self) -> float:
+        """Target inventory per good (consumption + buffer)."""
+        return self.daily_consumption + self.buffer_days
 
 
 CONFIG = Config()
