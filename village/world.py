@@ -1,6 +1,6 @@
 from typing import Optional
 
-from .config import Config, CONFIG, GOODS
+from .config import Config, GOODS
 from .models import DayRecord, Transaction
 from .agent import Agent
 from .market import Market
@@ -51,7 +51,7 @@ class World:
                  agent_factory: Optional[AgentFactory] = None,
                  market: Optional[Market] = None,
                  signal_pricing: Optional[SignalPriceStrategy] = None):
-        self.config = config or CONFIG
+        self.config = config or Config()
         self.factory = agent_factory or AgentFactory(self.config)
         self.day = 0
         self.agents = self.factory.create_agents()
