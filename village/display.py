@@ -5,6 +5,21 @@ from .models import DayRecord
 from .world import World
 
 
+def _help_text(switch_line: str) -> str:
+    return f"""
+Commands:
+  [return]      - advance 1 day
+  s [N]         - advance N days (default 1)
+  status        - show current state
+  agent X       - show agent X details
+  follow X      - follow agent X (show detailed activity each day)
+  follow        - stop following
+  run [I] [N]   - auto-step every I secs (default 1), N days (Ctrl+C to stop)
+  history       - show price/wealth trends
+  {switch_line}
+  q             - exit"""
+
+
 class Display(Protocol):
     def render_day(self, record: DayRecord, world: World) -> str: ...
     def render_status(self, world: World) -> str: ...
@@ -179,17 +194,7 @@ class VerboseDisplay:
         return "\n".join(lines)
 
     def render_help(self) -> str:
-        return """
-Commands:
-  [return]      - advance 1 day
-  s [N]         - advance N days (default 1)
-  status        - show current state
-  agent X       - show agent X details
-  follow X      - follow agent X (show detailed activity each day)
-  follow        - stop following
-  history       - show price/wealth trends
-  c             - switch to compact display
-  q             - exit"""
+        return _help_text("c             - switch to compact display")
 
 
 class CompactDisplay:
@@ -450,14 +455,4 @@ class CompactDisplay:
         return "\n".join(lines)
 
     def render_help(self) -> str:
-        return """
-Commands:
-  [return]      - advance 1 day
-  s [N]         - advance N days (default 1)
-  status        - show current state
-  agent X       - show agent X details
-  follow X      - follow agent X (show detailed activity each day)
-  follow        - stop following
-  history       - show price/wealth trends
-  v             - switch to verbose display
-  q             - exit"""
+        return _help_text("v             - switch to verbose display")

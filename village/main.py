@@ -4,6 +4,7 @@ Village Economy Simulation v0
 A simple economic simulation demonstrating emergent price discovery.
 """
 
+import time
 from typing import Optional
 
 from .config import GOODS
@@ -88,6 +89,37 @@ def repl(display: Optional[Display] = None):
                     print(f"Following agent {agent_id}")
                 else:
                     print(f"Unknown agent: {agent_id}")
+
+        elif action == "run":
+            interval = 1.0
+            days = None
+            if len(parts) >= 2:
+                try:
+                    interval = float(parts[1])
+                except ValueError:
+                    print("Usage: run [interval] [days]")
+                    continue
+            if len(parts) >= 3:
+                try:
+                    days = int(parts[2])
+                except ValueError:
+                    print("Usage: run [interval] [days]")
+                    continue
+            print("Running... (Ctrl+C to stop)")
+            step = 0
+            try:
+                while days is None or step < days:
+                    record = world.step()
+                    print(current_display.render_day(record, world))
+                    if followed_agent:
+                        print(current_display.render_agent_day(record, world, followed_agent))
+                    step += 1
+                    if days is not None and step >= days:
+                        break
+                    time.sleep(interval)
+            except KeyboardInterrupt:
+                pass
+            print(f"\nRan {step} day(s).")
 
         elif action == "v":
             current_display = displays["verbose"]
